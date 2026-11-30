@@ -1,0 +1,1574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Santa hat</title>
+<script>
+/* =====================================================================
+   CONFIG: edit these
+   ===================================================================== */
+const CONFIG = {
+  // ---- face tracking (OBS overlay) ----
+  cameraName: "NDI Webcam",           // the RAW camera feed (no hat in it). Never use "OBS Virtual Camera" here: it contains the hat, so the hat would hide your face from its own tracker
+  mirror: false,                      // true if you flipped your camera horizontally in OBS
+  camRect: { x: 0, y: 0, w: 1920, h: 1080 },   // where your camera sits on the 1920x1080 canvas
+  smoothing: 0.45,                    // 0..0.9, higher = steadier but laggier
+  sitHeight: 0,                       // nudge the hat up (+) or down (-), in cm
+  sitDepth: 0,                        // nudge the hat back (-) or forward (+), in cm
+  fitSize: 1.0,                       // hat size (1 = normal)
+  autoFit: false,                     // false = steady tracking (the smooth 11/12 behavior, recommended). true = re-measure your face every frame (can be jumpy)
+  hideBrimBehindHead: false,          // true = an invisible head shape hides the brim behind your head (can cut the hat if the fit is off)
+
+  // ---- look (GACA palette) ----
+  hatColor: "#D8202B",                // Santa red (velvet)
+  bandColor: "#56E2E1",               // Turquoise
+  patchColors: ["#FFCE00", "#DF41CF", "#56E2E1", "#C1BFFF"],   // Amber, Fuchsia, Turquoise, Light Purple
+  hatScale: 1.0,
+  hatHeight: 1.0,
+  brimSize: 1.0,                      // width of the brim only (the crown stays the same): 0.7 = narrow, 1.5 = extra wide. In OBS you can also add &brim=1.3 to the URL
+  droop: 1.75,                        // how far the tip flops over (0 = straight up)
+  droopSide: -1,                      // -1 = tip falls to the hat's left, 1 = right
+  charm: true,                        // the white fur pom-pom at the tip
+  sparkles: true,                     // gently drifting snowflakes
+  trimSize: 1.0,                      // thickness of the white fur trim
+  snowGesture: true,                  // raise an open hand above your head and wiggle your fingers (~1 s) to start / stop the snow
+  snowMaxSeconds: 0,                  // stop the snow by itself after this many seconds (0 = keep snowing until you stop it)
+  snowball: true,                     // pack a snowball (both hands rolling together), hold it, then throw it at the camera
+  lights: true,                       // string lights along the top while it snows
+  frost: true,                        // frost creeping in from the corners while it snows
+  snowPile: true,                     // snow builds up on the hat while it snows (shake your head to knock it off)
+  shoulderPile: true,                 // snow builds up on your shoulders (shrug to shake it off); loads a shoulder tracker once it snows
+
+  // ---- on / off ----
+  startOn: true,                      // hat appears (in a puff of smoke) as soon as it finds your face
+  blinkToggle: 3,                     // blink this many times quickly to poof the hat on/off (0 = off)
+  blinkWindow: 1.3,                   // ...within this many seconds
+
+  // ---- air pen: pinch to draw, wave to erase ----
+  airPen: false,                      // the air pen now lives in its own overlay (air-pen/index.html)
+  inkColors: ["#56E2E1", "#DF41CF", "#FFCE00"],   // thumb+index, thumb+middle, thumb+ring (Turquoise, Fuchsia, Amber)
+  inkWidth: 7,                        // line thickness at 1080p
+  inkGlow: 1.0,                       // 0 = flat ink, 1 = soft neon glow
+  penCursor: true,                    // small ring at your fingertip so you can aim
+  pinchStart: 0.30,                   // how close fingertips must be to start drawing (lower = tighter pinch)
+  waveErase: 3,                       // back-and-forth swings needed to erase (within ~1 second)
+
+  // ---- eyebrow raise: the hat stands up tall until your brows come down ----
+  browStand: true,
+  browThreshold: 0.22,                // how far above your resting brows counts as "raised" (lower = more sensitive)
+  standHeight: 1.15,                  // how much taller it stretches when standing (1 = no stretch)
+
+  // ---- physics ----
+  floppiness: 1.0,
+  weight: 1.0,                        // heavier = slower and calmer
+  gravity: 1.0
+};
+const FORCE_DEMO = false;
+</script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<style>
+  :root { color-scheme: light;
+    --bg: #EDECF6; --bg2: #FFFFFF; --panel: rgba(255,255,255,.9); --text: #0D004D; --muted: #4A4377;
+    --accent: #512EAB; --line: rgba(13,0,77,.12); --chip: rgba(13,0,77,.06); box-sizing: border-box; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark;
+    --bg: #06001F; --bg2: #1E1150; --panel: rgba(13,0,77,.9); --text: #FFFFFF; --muted: #C1BFFF;
+    --accent: #DF41CF; --line: rgba(255,255,255,.14); --chip: rgba(255,255,255,.08); } }
+  :root[data-theme="dark"] { color-scheme: dark;
+    --bg: #06001F; --bg2: #1E1150; --panel: rgba(13,0,77,.9); --text: #FFFFFF; --muted: #C1BFFF;
+    --accent: #DF41CF; --line: rgba(255,255,255,.14); --chip: rgba(255,255,255,.08); }
+  *, *::before, *::after { box-sizing: inherit; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  #gl { position: absolute; display: block; }
+  #pen { position: absolute; display: block; pointer-events: none; }
+  body.demo #pen { inset: 0; width: 100%; height: 100%; }
+  #video { position: absolute; left: -10px; top: -10px; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+  #gl { background: transparent !important; }
+  #status { position: absolute; left: 20px; top: 20px; font: 600 22px system-ui, sans-serif; color: #fff;
+    background: rgba(0,0,0,.6); padding: 10px 16px; border-radius: 8px; display: none; max-width: 900px; }
+  body.debug #status { display: block; }
+
+  body.demo { background: radial-gradient(ellipse at 50% 38%, var(--bg2), var(--bg) 70%); color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  body.demo #gl { inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  #ui { display: none; } body.demo #ui { display: block; }
+  #ui header { position: absolute; left: 16px; right: 16px; top: calc(12px + env(safe-area-inset-top, 0px)); pointer-events: none; }
+  #ui h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -.01em; }
+  #ui header p { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
+  #loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 15px; color: var(--muted); pointer-events: none; }
+  #panel { position: absolute; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    max-width: 520px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+    padding: 12px 14px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+  @media (min-width: 760px) { #panel { left: auto; right: 20px; bottom: 20px; width: 360px; margin: 0; } }
+  .btns { display: flex; gap: 8px; }
+  button { flex: 1; font: inherit; font-size: 14px; font-weight: 600; padding: 10px 8px; border-radius: 10px;
+    border: 1px solid var(--line); background: var(--chip); color: var(--text); cursor: pointer; }
+  button.on { background: var(--accent); color: #fff; border-color: transparent; }
+  button.act { background: #FFCE00; color: #0D004D; border-color: transparent; }
+  #more { display: none; margin-top: 10px; } #panel.open #more { display: block; }
+  .row { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 10px; margin: 2px 0; }
+  .row label { font-size: 14px; color: var(--muted); }
+  input[type=range] { width: 100%; accent-color: var(--accent); height: 28px; }
+  .swatches { display: flex; gap: 10px; margin: 6px 0 4px; align-items: center; }
+  .swatches span { font-size: 14px; color: var(--muted); width: 86px; }
+  .sw { flex: 0 0 34px; width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
+  .sw.on { border-color: var(--text); }
+  .toggles { margin-top: 8px; }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+<canvas id="gl"></canvas>
+<canvas id="pen"></canvas>
+<div id="status">Starting…</div>
+
+<div id="ui">
+  <div id="loading">Stitching the hat…</div>
+  <header>
+    <h1>Santa hat</h1>
+    <p>Drag the head to see the hat sway. On stream, raise an open hand above your head and wiggle your fingers to make it snow.</p>
+  </header>
+  <div id="panel">
+    <div class="btns">
+      <button class="act" id="bShake">Shake</button>
+      <button class="act" id="bNod">Nod</button>
+      <button class="act" id="bLook">Look</button>
+      <button class="act" id="bPoof">Poof</button>
+      <button class="act" id="bSnow">Let it snow</button>
+      <button class="act" id="bPack">Pack snowball</button>
+      <button class="act" id="bThrow">Throw</button>
+      <button id="bMore" aria-expanded="false">Adjust</button>
+    </div>
+    <div class="btns" style="margin-top:8px">
+    </div>
+    <div id="more">
+      <div class="swatches"><span>Hat color</span>
+        <button class="sw on" data-c="#512EAB" style="background:#512EAB" aria-label="Amethyst"></button>
+        <button class="sw" data-c="#0D004D" style="background:#0D004D" aria-label="Pearson Purple"></button>
+        <button class="sw" data-c="#DF41CF" style="background:#DF41CF" aria-label="Fuchsia"></button>
+        <button class="sw" data-c="#56E2E1" style="background:#56E2E1" aria-label="Turquoise"></button>
+        <button class="sw" data-c="#C1BFFF" style="background:#C1BFFF" aria-label="Light Purple"></button>
+      </div>
+      <div class="row"><label for="sView">Camera angle</label><input id="sView" type="range" min="-80" max="80" step="1" value="0"></div>
+      <div class="row"><label for="sFlop">Floppiness</label><input id="sFlop" type="range" min="0.2" max="3" step="0.05" value="0.8"></div>
+      <div class="row"><label for="sDroop">Droop</label><input id="sDroop" type="range" min="0" max="2.2" step="0.05" value="1"></div>
+      <div class="row"><label for="sHeight">Height</label><input id="sHeight" type="range" min="0.6" max="1.6" step="0.05" value="1"></div>
+      <div class="row"><label for="sBrim">Brim size</label><input id="sBrim" type="range" min="0.7" max="1.8" step="0.05" value="1"></div>
+      <div class="row"><label for="sWeight">Weight</label><input id="sWeight" type="range" min="0.3" max="2.5" step="0.05" value="1"></div>
+      <div class="btns toggles">
+        <button id="bCharm" class="on">Charm</button>
+        <button id="bSpark" class="on">Sparkles</button>
+        <button id="bBrow">Brows up</button>
+
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+const params = new URLSearchParams(location.search);
+const DEMO = FORCE_DEMO || params.has('demo');
+const DEBUG = params.has('debug');
+// ?layer=front  -> goes ABOVE your camera: outside of the hat, top of the brim, charm, sparkles, smoke
+// ?layer=back   -> goes BELOW your camera: underside of the brim and inside of the hat (hidden behind you)
+// no layer      -> the whole hat in one source
+const LAYER = DEMO ? null : params.get('layer');
+if (params.get('cam')) CONFIG.cameraName = params.get('cam');
+const IS_FRONT = LAYER === 'front', IS_BACK = LAYER === 'back';
+const sync = ('BroadcastChannel' in window) ? new BroadcastChannel('santa-hat-sync') : null;
+let follow = null, lastMsg = -1e9;
+if (IS_BACK && sync) sync.onmessage = e => { follow = e.data; lastMsg = performance.now(); };
+if (DEMO) document.body.classList.add('demo');
+if (DEBUG) document.body.classList.add('debug');
+const statusEl = document.getElementById('status');
+const setStatus = s => { statusEl.textContent = s; console.log('[hat]', s); };
+const T = THREE, v3 = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
+const canvas = document.getElementById('gl'), video = document.getElementById('video');
+
+/* =====================================================================
+   RENDERER + STUDIO LIGHTING
+   ===================================================================== */
+const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true, premultipliedAlpha: true });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.outputEncoding = T.sRGBEncoding;
+renderer.toneMapping = T.ACESFilmicToneMapping;
+renderer.toneMappingExposure = .9;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = T.VSMShadowMap;
+renderer.setClearColor(0x000000, 0);
+
+const scene = new T.Scene();
+const camera = new T.PerspectiveCamera(DEMO ? 30 : 63, 16 / 9, 1, 10000);
+
+// neutral softbox environment, so metals read as true brass and leather picks up soft highlights
+(function makeEnv() {
+  const s = new T.Scene(), box = new T.BoxGeometry(1, 1, 1);
+  const panel = (hex, k, p, sc) => { const m = new T.Mesh(box, new T.MeshBasicMaterial({ color: new T.Color(hex).multiplyScalar(k) }));
+    m.position.set(...p); m.scale.set(...sc); s.add(m); };
+  s.background = new T.Color('#3a3850');
+  panel('#ffffff', 9, [-5, 4, 5], [4, 4, .2]);      // big key softbox
+  panel('#ffffff', 3, [6, 2, 3], [.2, 5, 5]);       // fill card
+  panel('#ffffff', 5, [0, 9, 0], [8, .2, 8]);       // ceiling
+  panel('#C1BFFF', 2, [0, 2, -8], [10, 4, .2]);     // light purple back wall
+  panel('#2a2440', 1, [0, -6, 0], [20, .2, 20]);    // dark floor
+  const pm = new T.PMREMGenerator(renderer);
+  scene.environment = pm.fromScene(s, .02).texture;
+})();
+const hemi = new T.HemisphereLight('#EDECF6', '#1a1440', .28); scene.add(hemi);
+const key = new T.DirectionalLight('#fff4e8', 2.1); key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 7; key.shadow.blurSamples = 16; key.shadow.bias = -.0006;
+Object.assign(key.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 300 });
+scene.add(key, key.target);
+const fill = new T.DirectionalLight('#C1BFFF', .55); scene.add(fill, fill.target);          // Light Purple fill
+const rimA = new T.DirectionalLight('#56E2E1', 1.0); scene.add(rimA, rimA.target);         // Turquoise rim
+const rimB = new T.DirectionalLight('#DF41CF', .7); scene.add(rimB, rimB.target);          // Fuchsia rim
+
+/* =====================================================================
+   TEXTURES: quiet, physically plausible detail
+   ===================================================================== */
+const PERM = new Uint16Array(4096), VALS = new Float32Array(4096);
+{ let sd = 9876; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647; for (let i = 0; i < 4096; i++) { PERM[i] = r() * 4096 | 0; VALS[i] = r(); } }
+const hash = (i, j, s) => VALS[(PERM[(i + s * 131) & 4095] + j * 61 + s * 17) & 4095];
+function vnoise(x, y, px, s) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, w = k => ((k % px) + px) % px;
+  const a = hash(w(xi), yi, s), b = hash(w(xi + 1), yi, s), c = hash(w(xi), yi + 1, s), d = hash(w(xi + 1), yi + 1, s);
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function fbm(x, y, px, s, oct) { let t = 0, a = .5, f = 1, n = 0; for (let o = 0; o < oct; o++) { t += vnoise(x * f, y * f, px * f, s + o * 7) * a; n += a; a *= .5; f *= 2; } return t / n; }
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+function canvasTex(cv, srgb) { const t = new T.CanvasTexture(cv); if (srgb) t.encoding = T.sRGBEncoding; t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 8; return t; }
+function heightToNormal(h, W, H, k) {
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const c = cv.getContext('2d'), img = c.createImageData(W, H), d = img.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, l = h[y * W + (x - 1 + W) % W], r = h[y * W + (x + 1) % W];
+    const u = h[((y - 1 + H) % H) * W + x], dn = h[((y + 1) % H) * W + x];
+    let nx = (l - r) * k, ny = (dn - u) * k; const nz = 1, L = Math.hypot(nx, ny, nz);
+    d[i * 4] = (nx / L * .5 + .5) * 255; d[i * 4 + 1] = (ny / L * .5 + .5) * 255; d[i * 4 + 2] = (nz / L * .5 + .5) * 255; d[i * 4 + 3] = 255;
+  }
+  c.putImageData(img, 0, 0); return cv;
+}
+function starPath(c, x, y, R, rot, n = 5, inner = .42) {
+  c.beginPath();
+  for (let i = 0; i < n * 2; i++) { const r = i % 2 ? R * inner : R, a = rot + i * Math.PI / n - Math.PI / 2; c.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); }
+  c.closePath();
+}
+function starShape(R, r) {
+  const s = new T.Shape();
+  for (let i = 0; i < 10; i++) { const rr = i % 2 ? r : R, a = i * Math.PI / 5 + Math.PI / 2; i ? s.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : s.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+  s.closePath(); return s;
+}
+
+// The leather: soft mottling + fine grain. Patches: a few sewn-on felt stars and a moon.
+const LW = 768;
+const coneGrain = new Float32Array(LW * LW), coneMottle = new Float32Array(LW * LW);
+for (let y = 0; y < LW; y++) for (let x = 0; x < LW; x++) {
+  const u = x / LW, v = y / LW, i = y * LW + x;
+  coneGrain[i] = fbm(u * 110, v * 110, 110, 3, 3);
+  coneMottle[i] = fbm(u * 5, v * 5, 5, 11, 4);
+}
+// patch layout (u around, v up the cone). Placed on the front and sides, kept clear of the back seam.
+const PATCHES = [
+  { u: .74, v: .2, s: 1.0, moon: false, rot: .2 }, { u: .9, v: .33, s: .7, moon: false, rot: -.3 },
+  { u: .62, v: .4, s: .62, moon: false, rot: .5 }, { u: .82, v: .52, s: .5, moon: false, rot: 0 },
+  { u: .52, v: .24, s: .78, moon: true, rot: 0 }, { u: .02, v: .22, s: .66, moon: false, rot: .4 },
+  { u: .45, v: .55, s: .42, moon: false, rot: -.2 }];
+function patchLayer(ctx, mode) {      // mode: 'color' | 'height' | 'rough'
+  return;                              // Santa hat: plain velvet, no patches
+  PATCHES.forEach((p, k) => {
+    const squeeze = 1 / Math.max(.25, 1 - p.v), R = 46 * p.s * (1 - p.v * .4);
+    const col = CONFIG.patchColors[k % CONFIG.patchColors.length];
+    for (const dx of [-LW, 0, LW]) {
+      ctx.save(); ctx.translate(p.u * LW + dx, (1 - p.v) * LW); ctx.scale(squeeze, 1); ctx.rotate(p.rot);
+      const path = () => { if (p.moon) { ctx.beginPath(); ctx.arc(0, 0, R, 0, 7); ctx.arc(R * .45, -R * .28, R * .82, 0, 7, true); } else starPath(ctx, 0, 0, R, 0); };
+      if (mode === 'color') {
+        const c = new T.Color(col); c.lerp(new T.Color('#6f6c82'), .38); c.multiplyScalar(.66);      // faded, dusty felt
+        path(); ctx.fillStyle = '#' + c.getHexString(); ctx.fill('evenodd');
+        ctx.save(); ctx.clip('evenodd');                                        // soft inner wear
+        const g = ctx.createRadialGradient(-R * .2, -R * .3, R * .1, 0, 0, R * 1.1);
+        g.addColorStop(0, 'rgba(255,255,255,.10)'); g.addColorStop(1, 'rgba(0,0,0,.18)'); ctx.fillStyle = g; ctx.fillRect(-R * 2, -R * 2, R * 4, R * 4);
+        ctx.restore();
+        ctx.setLineDash([5, 5]); ctx.lineWidth = 2.2; ctx.strokeStyle = 'rgba(30,20,50,.55)';   // hand stitching
+        ctx.save(); ctx.scale(.86, .86); path(); ctx.stroke(); ctx.restore(); ctx.setLineDash([]);
+      } else if (mode === 'height') {
+        ctx.filter = 'blur(2.5px)'; path(); ctx.fillStyle = '#fff'; ctx.fill('evenodd'); ctx.filter = 'none';
+        ctx.setLineDash([5, 5]); ctx.lineWidth = 2; ctx.strokeStyle = '#000'; ctx.save(); ctx.scale(.86, .86); path(); ctx.stroke(); ctx.restore(); ctx.setLineDash([]);
+      } else { path(); ctx.fillStyle = 'rgb(225,225,225)'; ctx.fill('evenodd'); }
+      ctx.restore();
+    }
+  });
+}
+const SEAM_U = .25;                    // back of the hat
+function seamLayer(ctx, mode) {
+  return;                              // Santa hat: no seam line
+  const x = SEAM_U * LW;
+  if (mode === 'height') { const g = ctx.createLinearGradient(x - 6, 0, x + 6, 0); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(.5, 'rgba(0,0,0,.9)'); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(x - 6, 0, 12, LW); }
+  ctx.setLineDash([6, 6]); ctx.lineWidth = 2;
+  for (const s of [-5, 5]) { ctx.strokeStyle = mode === 'color' ? 'rgba(20,10,40,.45)' : '#000'; ctx.beginPath(); ctx.moveTo(x + s, 0); ctx.lineTo(x + s, LW); ctx.stroke(); }
+  ctx.setLineDash([]);
+}
+function leatherColor(hex) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = LW; const c = cv.getContext('2d');
+  const img = c.createImageData(LW, LW), d = img.data;
+  const base = new T.Color(hex), lum = base.r * .3 + base.g * .59 + base.b * .11;
+  base.lerp(new T.Color(lum, lum, lum), .12);
+  const R = base.r * 255, G = base.g * 255, B = base.b * 255;
+  for (let i = 0; i < LW * LW; i++) {
+    const k = (.52 + (coneMottle[i] - .5) * .09 + (coneGrain[i] - .5) * .03) * 1.45;   // brighter, smoother velvet
+    d[i * 4] = Math.min(255, R * k); d[i * 4 + 1] = Math.min(255, G * k); d[i * 4 + 2] = Math.min(255, B * k); d[i * 4 + 3] = 255;
+  }
+  c.putImageData(img, 0, 0);
+  seamLayer(c, 'color'); patchLayer(c, 'color');
+  return canvasTex(cv, true);
+}
+function leatherNormal() {
+  const hc = document.createElement('canvas'); hc.width = hc.height = LW; const c = hc.getContext('2d');
+  c.fillStyle = '#808080'; c.fillRect(0, 0, LW, LW); seamLayer(c, 'height'); patchLayer(c, 'height');
+  const extra = c.getImageData(0, 0, LW, LW).data;
+  const h = new Float32Array(LW * LW);
+  for (let i = 0; i < LW * LW; i++) h[i] = coneGrain[i] * .55 + coneMottle[i] * .6 + (extra[i * 4] / 255 - .5) * 1.1;
+  return canvasTex(heightToNormal(h, LW, LW, 3), false);
+}
+function leatherRough() {
+  const cv = document.createElement('canvas'); cv.width = cv.height = LW; const c = cv.getContext('2d');
+  const img = c.createImageData(LW, LW), d = img.data;
+  for (let i = 0; i < LW * LW; i++) { const r = (.6 + coneMottle[i] * .2 + (coneGrain[i] - .5) * .08) * 255; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = r; d[i * 4 + 3] = 255; }
+  c.putImageData(img, 0, 0); patchLayer(c, 'rough');
+  return canvasTex(cv, false);
+}
+// plain leather for the brim (tiles around)
+function plainLeather(hex) {
+  const W = 512, H = 128, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d');
+  const img = c.createImageData(W, H), d = img.data, nh = new Float32Array(W * H);
+  const base = new T.Color(hex), lum = base.r * .3 + base.g * .59 + base.b * .11; base.lerp(new T.Color(lum, lum, lum), .12);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, g = fbm(x / W * 80, y / H * 20, 80, 21, 3), m = fbm(x / W * 6, y / H * 2, 6, 29, 3);
+    nh[i] = g * .55 + m * .5; const k = .52 + (m - .5) * .12 + (g - .5) * .03;
+    d[i * 4] = Math.min(255, base.r * 255 * k); d[i * 4 + 1] = Math.min(255, base.g * 255 * k); d[i * 4 + 2] = Math.min(255, base.b * 255 * k); d[i * 4 + 3] = 255;
+  }
+  c.putImageData(img, 0, 0);
+  // stitch line near the outer edge of the top (lathe v ~ .44)
+  c.setLineDash([7, 6]); c.lineWidth = 2; c.strokeStyle = 'rgba(20,10,40,.45)'; c.beginPath(); c.moveTo(0, (1 - .44) * H); c.lineTo(W, (1 - .44) * H); c.stroke();
+  return { map: canvasTex(cv, true), normal: canvasTex(heightToNormal(nh, W, H, 2.2), false) };
+}
+// grosgrain ribbon for the band
+function grosgrain(hex) {
+  const W = 1024, H = 64, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d');
+  const img = c.createImageData(W, H), d = img.data, nh = new Float32Array(W * H);
+  const base = new T.Color(hex).multiplyScalar(.7);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, rib = .5 + .5 * Math.sin(x / W * Math.PI * 2 * 360), m = fbm(x / W * 12, y / H, 12, 41, 2);
+    nh[i] = rib * .6 + m * .3; const k = .88 + rib * .1 + (m - .5) * .1;
+    d[i * 4] = Math.min(255, base.r * 255 * k); d[i * 4 + 1] = Math.min(255, base.g * 255 * k); d[i * 4 + 2] = Math.min(255, base.b * 255 * k); d[i * 4 + 3] = 255;
+  }
+  c.putImageData(img, 0, 0);
+  return { map: canvasTex(cv, true), normal: canvasTex(heightToNormal(nh, W, H, 2), false) };
+}
+
+/* =====================================================================
+   MATERIALS
+   ===================================================================== */
+const coneNormal = leatherNormal(), coneRough = leatherRough();
+const coneMat = new T.MeshPhysicalMaterial({ map: leatherColor(CONFIG.hatColor), normalMap: coneNormal, normalScale: new T.Vector2(.22, .22),
+  roughnessMap: coneRough, roughness: 1, metalness: 0, sheen: 1, sheenRoughness: .45, sheenColor: new T.Color('#FF9A9A').multiplyScalar(.55),   // velvet
+  clearcoat: 0, envMapIntensity: .35, vertexColors: true, side: T.DoubleSide });
+let brimTex = plainLeather(CONFIG.hatColor);
+brimTex.map.repeat.set(5, 1); brimTex.normal.repeat.set(5, 1);
+const brimMat = new T.MeshPhysicalMaterial({ map: brimTex.map, normalMap: brimTex.normal, normalScale: new T.Vector2(.4, .4),
+  roughness: .72, metalness: 0, sheen: .12, sheenRoughness: .6, sheenColor: new T.Color('#C1BFFF').multiplyScalar(.35),
+  clearcoat: .06, clearcoatRoughness: .6, envMapIntensity: .45, vertexColors: true, side: T.DoubleSide });
+const gg = grosgrain(CONFIG.bandColor); gg.map.repeat.set(1, 1);
+const bandMat = new T.MeshPhysicalMaterial({ map: gg.map, normalMap: gg.normal, normalScale: new T.Vector2(.6, .6), roughness: .78,
+  sheen: .5, sheenRoughness: .5, sheenColor: new T.Color('#B3F2F1').multiplyScalar(.5), envMapIntensity: .4 });
+const brass = new T.MeshStandardMaterial({ color: '#E6B800', metalness: 1, roughness: .42, envMapIntensity: .95 });   // Amber brass
+const cordMat = new T.MeshStandardMaterial({ color: '#0D004D', roughness: .8 });
+// white fur: thousands of short soft fibres, with a matching relief map
+function furTex() {
+  const W = 512, H = 256, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d');
+  const hc = document.createElement('canvas'); hc.width = W; hc.height = H; const hx = hc.getContext('2d');
+  c.fillStyle = '#E9E6EE'; c.fillRect(0, 0, W, H); hx.fillStyle = '#606060'; hx.fillRect(0, 0, W, H);
+  let sd = 17; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  for (let k = 0; k < 9000; k++) {
+    const x = r() * W, y = r() * H, a = r() * Math.PI * 2, L = 3 + r() * 9, bend = (r() - .5) * 6, sh = 205 + r() * 50 | 0, al = .25 + r() * .5;
+    const x2 = x + Math.cos(a) * L, y2 = y + Math.sin(a) * L, cx = (x + x2) / 2 - Math.sin(a) * bend, cy = (y + y2) / 2 + Math.cos(a) * bend;
+    for (const dx of [-W, 0, W]) for (const dy of [-H, 0, H]) {
+      c.strokeStyle = `rgba(${sh},${sh},${Math.min(255, sh + 8)},${al})`; c.lineWidth = .8 + r() * .9; c.beginPath(); c.moveTo(x + dx, y + dy); c.quadraticCurveTo(cx + dx, cy + dy, x2 + dx, y2 + dy); c.stroke();
+      hx.strokeStyle = `rgba(255,255,255,${al * .7})`; hx.lineWidth = 1.2; hx.beginPath(); hx.moveTo(x + dx, y + dy); hx.quadraticCurveTo(cx + dx, cy + dy, x2 + dx, y2 + dy); hx.stroke();
+    }
+  }
+  const hd = hx.getImageData(0, 0, W, H).data, hf = new Float32Array(W * H); for (let i = 0; i < W * H; i++) hf[i] = hd[i * 4] / 255;
+  const map = canvasTex(cv, true), normal = canvasTex(heightToNormal(hf, W, H, 3), false);
+  map.wrapS = map.wrapT = normal.wrapS = normal.wrapT = T.RepeatWrapping; return { map, normal };
+}
+const FUR = furTex();
+const furMat = new T.MeshPhysicalMaterial({ map: FUR.map, normalMap: FUR.normal, normalScale: new T.Vector2(1.3, 1.3), color: new T.Color(.86, .85, .9),
+  roughness: .95, metalness: 0, sheen: 1, sheenRoughness: .85, sheenColor: new T.Color('#FFFFFF'), envMapIntensity: .35 });
+// a lumpy, fluffy surface: push every vertex out by a little noise
+function fluff(geo, amt, seed) {
+  const p = geo.attributes.position, nrm = geo.attributes.normal; geo.computeVertexNormals();
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const n = Math.sin(x * .93 + z * 2.71 + seed) * Math.cos(y * 2.9 - x * 1.37 - seed * .7) + Math.sin(z * 1.31 + y * 1.83 + seed * 1.3) * .7 + Math.sin(x * 5.3 - z * 4.7 + y * 3.1) * .35 + Math.sin(x * 9.7 + z * 8.3) * .15;   // irregular, so it reads as fluffy fur, not rope
+    p.setXYZ(i, x + nrm.getX(i) * n * amt, y + nrm.getY(i) * n * amt, z + nrm.getZ(i) * n * amt); }
+  geo.computeVertexNormals(); return geo;
+}
+function setHatColor(hex) {
+  CONFIG.hatColor = hex;
+  coneMat.map.dispose(); coneMat.map = leatherColor(hex); coneMat.needsUpdate = true;
+  brimMat.map.dispose(); brimTex = plainLeather(hex); brimTex.map.repeat.set(5, 1); brimTex.normal.repeat.set(5, 1);
+  brimMat.map = brimTex.map; brimMat.normalMap = brimTex.normal; brimMat.needsUpdate = true;
+}
+
+/* =====================================================================
+   HAT GEOMETRY
+   ===================================================================== */
+const N = 10, RINGS = 96, SEG = 96;
+let autoScale = 1;                     // set from your face size when tracking
+const stand = { v: 0, vel: 0, target: 0 };    // 0 = normal droop, 1 = standing tall
+function dims() { const s = CONFIG.hatScale * autoScale, grow = 1 + (CONFIG.standHeight - 1) * Math.max(0, stand.v);
+  return { baseR: 9.6 * s, height: 33 * s * CONFIG.hatHeight * grow, brimR: 19 * s * Math.max(.6, Math.min(2.5, CONFIG.brimSize || 1)), seg: 33 * s * CONFIG.hatHeight * grow / (N - 1) }; }
+function coneRadius(u) {
+  const d = dims();
+  return Math.max(.22, d.baseR * Math.pow(1 - u, 1.02) * (1 + .05 * Math.sin(Math.min(1, u * 1.6) * Math.PI)) + .25 * Math.exp(-u / .03));
+}
+function makeTube(rings, withColor) {
+  const g = new T.BufferGeometry(), n = rings * (SEG + 1);
+  g.setAttribute('position', new T.BufferAttribute(new Float32Array(n * 3), 3).setUsage(T.DynamicDrawUsage));
+  if (withColor) g.setAttribute('color', new T.BufferAttribute(new Float32Array(n * 3).fill(1), 3).setUsage(T.DynamicDrawUsage));
+  const uv = new Float32Array(n * 2);
+  for (let i = 0; i < rings; i++) for (let j = 0; j <= SEG; j++) { const k = i * (SEG + 1) + j; uv[k * 2] = j / SEG; uv[k * 2 + 1] = i / (rings - 1); }
+  g.setAttribute('uv', new T.BufferAttribute(uv, 2));
+  const idx = [];
+  for (let i = 0; i < rings - 1; i++) for (let j = 0; j < SEG; j++) { const a = i * (SEG + 1) + j, b = a + 1, c = a + SEG + 1, d = c + 1; idx.push(a, b, c, b, d, c); }
+  g.setIndex(idx); return g;
+}
+const hatRoot = new T.Group(); scene.add(hatRoot);
+const coneGeo = makeTube(RINGS, true);
+const cone = new T.Mesh(coneGeo, coneMat); cone.castShadow = cone.receiveShadow = true; cone.frustumCulled = false; hatRoot.add(cone);
+const BAND_R = 12;
+const bandGeo = makeTube(BAND_R, false);
+const band = new T.Mesh(bandGeo, bandMat); band.castShadow = band.receiveShadow = true; band.frustumCulled = false; hatRoot.add(band);
+
+// rectangular brass buckle with a prong
+const buckle = new T.Group(); hatRoot.add(buckle);
+{
+  const W = 3.2, Hh = 2.5, b = .42, rr = .35;
+  const outer = new T.Shape(); const rect = (s, x0, y0, x1, y1, r) => { s.moveTo(x0 + r, y0); s.lineTo(x1 - r, y0); s.quadraticCurveTo(x1, y0, x1, y0 + r); s.lineTo(x1, y1 - r); s.quadraticCurveTo(x1, y1, x1 - r, y1); s.lineTo(x0 + r, y1); s.quadraticCurveTo(x0, y1, x0, y1 - r); s.lineTo(x0, y0 + r); s.quadraticCurveTo(x0, y0, x0 + r, y0); };
+  rect(outer, -W / 2, -Hh / 2, W / 2, Hh / 2, rr);
+  const hole = new T.Path(); rect(hole, -W / 2 + b, -Hh / 2 + b, W / 2 - b, Hh / 2 - b, rr * .5); outer.holes.push(hole);
+  const frame = new T.Mesh(new T.ExtrudeGeometry(outer, { depth: .22, bevelEnabled: true, bevelThickness: .12, bevelSize: .1, bevelSegments: 3, curveSegments: 8 }), brass);
+  frame.position.z = -.1; frame.castShadow = true; buckle.add(frame);
+  const prong = new T.Mesh(new T.CylinderGeometry(.11, .11, W * .62, 10), brass); prong.rotation.z = Math.PI / 2; prong.position.set(W * .06, 0, .32); prong.castShadow = true; buckle.add(prong);
+  const tail = new T.Mesh(new T.BoxGeometry(2.6, Hh * .72, .18), bandMat); tail.position.set(-W * .55 - .6, 0, .08); tail.castShadow = true; buckle.add(tail);   // strap end tucked through
+}
+
+// brim: thick rounded profile, gently uneven, with baked soft occlusion near the crown
+const brimPivot = new T.Group(); hatRoot.add(brimPivot);
+const depthOnly = new T.MeshBasicMaterial({ colorWrite: false, side: T.DoubleSide });   // blocks what's behind it, draws nothing
+let brimTop = null, brimUnder = null;
+function buildBrim() {
+  const d = dims(), r0 = d.baseR * .84, R = d.brimR, th = .38;
+  const under = [], edgeLo = [], edgeHi = [], topS = [];
+  for (let i = 0; i <= 14; i++) { const t = i / 14; under.push(new T.Vector2(r0 + (R - th - r0) * t, -th - .25 * Math.sin(t * Math.PI) * .5)); }
+  for (let i = 1; i < 10; i++) { const a = -Math.PI / 2 + i / 10 * Math.PI; (i <= 5 ? edgeLo : edgeHi).push(new T.Vector2(R - th + Math.cos(a) * th, Math.sin(a) * th)); }
+  for (let i = 14; i >= 0; i--) { const t = i / 14; topS.push(new T.Vector2(r0 + (R - th - r0) * t, th + .25 * Math.sin(t * Math.PI) * .5)); }
+  const make = prof => {
+    const g = new T.LatheGeometry(prof, 144), p = g.attributes.position, col = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i), y = p.getY(i), rr = Math.hypot(x, z), a = Math.atan2(z, x);
+      const t = Math.max(0, (rr - d.baseR) / (R - d.baseR));
+      const undulate = (Math.sin(a * 2 + .7) * .75 + Math.sin(a * 3 - 1.2) * .45 + Math.sin(a * 5 + 2.1) * .15) * t * t * 1.1;
+      const droop = -t * t * 1.4 - t * t * 1.6 * Math.max(0, Math.cos(a - 2.3));
+      p.setY(i, y + undulate + droop);
+      let ao = y > 0 ? .55 + .45 * Math.min(1, Math.max(0, (rr - d.baseR * .95) / 3.5)) : .62;
+      if (rr > R - th * 1.6) ao *= 1.12;
+      col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = ao;
+    }
+    g.setAttribute('color', new T.BufferAttribute(col, 3)); g.computeVertexNormals(); return g;
+  };
+  const gTop = make([edgeLo[edgeLo.length - 1], ...edgeHi, ...topS]);
+  const gUnder = make([...under, ...edgeLo]);
+  for (const m of [brimTop, brimUnder]) if (m) { brimPivot.remove(m); m.geometry.dispose(); }
+  brimTop = new T.Mesh(gTop, brimMat); brimTop.castShadow = brimTop.receiveShadow = true; brimPivot.add(brimTop);
+  brimUnder = new T.Mesh(gUnder, IS_FRONT ? depthOnly : brimMat); brimUnder.castShadow = brimUnder.receiveShadow = true;
+  if (IS_FRONT) brimUnder.renderOrder = -1;
+  brimPivot.add(brimUnder);
+  brimTop.visible = brimUnder.visible = false;          // Santa hat: the fur trim replaces the brim
+}
+{ const b = parseFloat(new URLSearchParams(location.search).get('brim')); if (b > 0) CONFIG.brimSize = b; }
+buildBrim();
+// Santa hat: no band, buckle or flat brim; a thick white fur trim instead
+band.visible = false; buckle.visible = false;
+for (const m of [brimTop, brimUnder]) if (m) m.visible = false;
+const trimGeo = (() => { const t = CONFIG.trimSize || 1, g = new T.TorusGeometry(9.6 * CONFIG.hatScale + .6 * t, 2.7 * t, 28, 140); g.rotateX(Math.PI / 2); g.scale(1, 1.15, 1); return fluff(g, .6 * t, 3); })();
+const trim = new T.Mesh(trimGeo, furMat); trim.position.y = 1.2 * (CONFIG.trimSize || 1); trim.castShadow = trim.receiveShadow = true; trim.visible = !IS_BACK;
+FUR.map.repeat.set(6, 1); brimPivot.add(trim);
+// front layer: only the outside of the cone draws; its inside just blocks
+if (IS_FRONT) {
+  coneMat.side = T.FrontSide;
+  const coneInside = new T.Mesh(coneGeo, new T.MeshBasicMaterial({ colorWrite: false, side: T.BackSide }));
+  coneInside.renderOrder = -1; coneInside.frustumCulled = false; hatRoot.add(coneInside);
+  // invisible cap over the hat's opening (where your head fills it), so nothing peeks through from below
+  const cap = new T.Mesh(new T.CircleGeometry(dims().baseR * 1.3, 64), depthOnly);
+  cap.rotation.x = -Math.PI / 2; cap.position.y = -.5; cap.renderOrder = -1; brimPivot.add(cap);
+}
+
+// brass star charm on a dark cord
+const charmGroup = new T.Group(); scene.add(charmGroup);
+const charmStar = new T.Mesh(fluff(new T.SphereGeometry(2.9, 40, 28), .32, 7), furMat);   // the fluffy pom-pom
+charmStar.castShadow = true; charmStar.position.y = -1.6; charmGroup.add(charmStar);
+const cord = new T.Mesh(new T.CylinderGeometry(.09, .09, 1, 6), cordMat); cord.castShadow = true; scene.add(cord);
+
+// a few drifting sparkles
+const sparkTex = (() => { const cv = document.createElement('canvas'); cv.width = cv.height = 64; const c = cv.getContext('2d');
+  const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.2, 'rgba(255,255,255,.5)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = g; c.fillRect(0, 0, 64, 64); return new T.CanvasTexture(cv); })();
+const MAXP = 160, MOTES = 14;
+const pGeo = new T.BufferGeometry();
+pGeo.setAttribute('position', new T.BufferAttribute(new Float32Array(MAXP * 3), 3).setUsage(T.DynamicDrawUsage));
+pGeo.setAttribute('color', new T.BufferAttribute(new Float32Array(MAXP * 3), 3).setUsage(T.DynamicDrawUsage));
+const points = new T.Points(pGeo, new T.PointsMaterial({ size: 1.1, map: sparkTex, vertexColors: true, transparent: true, depthWrite: false, blending: T.AdditiveBlending }));
+points.frustumCulled = false; scene.add(points);
+const SPARK = ['#FFFFFF', '#EEF4FF', '#DDE9FF', '#FFFFFF', '#E8EEFF'].map(h => new T.Color(h));   // snowflakes
+const sparks = [];
+seed = 31; const motes = Array.from({ length: MOTES }, (_, i) => ({ a: i / MOTES * 6.283, r: .8 + rnd() * .6, h: .1 + rnd() * .8, s: .15 + rnd() * .3, c: SPARK[i % 5] }));
+
+/* =====================================================================
+   HEAD: a sculpted mannequin bust (demo) or an invisible stand-in (overlay)
+   ===================================================================== */
+const head = new T.Group(); scene.add(head);
+let anchorLocal = v3(0, 5.9, -.5), torso = null, occ = null;
+if (DEMO) {
+  const clay = new T.MeshPhysicalMaterial({ color: '#B4B0CF', roughness: .7, sheen: .2, sheenColor: new T.Color('#ffffff'), sheenRoughness: .8, envMapIntensity: .4 });
+  // smooth egg head with a natural jaw taper
+  const hg = new T.SphereGeometry(1, 96, 72), hp = hg.attributes.position;
+  for (let i = 0; i < hp.count; i++) {
+    let x = hp.getX(i), y = hp.getY(i), z = hp.getZ(i);
+    if (y < 0) { const t = Math.pow(-y, 1.6); x *= 1 - .3 * t; z *= 1 - .12 * t; if (z > 0) z *= 1 - .08 * t; }
+    if (y > .2 && z < 0) z *= 1 + .06 * (y - .2);                     // fuller back of the skull
+    hp.setXYZ(i, x * 7.3, y * 10.4 + .6, z * 8.7);
+  }
+  hg.computeVertexNormals();
+  const skull = new T.Mesh(hg, clay); skull.castShadow = skull.receiveShadow = true; head.add(skull);
+  const nose = new T.Mesh(new T.SphereGeometry(1, 32, 24), clay); nose.scale.set(.85, 1.75, 1); nose.position.set(0, -.4, 8.05); nose.rotation.x = -.3; nose.castShadow = nose.receiveShadow = true; head.add(nose);
+  [-1, 1].forEach(s => { const ear = new T.Mesh(new T.SphereGeometry(1, 24, 18), clay); ear.scale.set(.55, 1.9, 1.15); ear.position.set(s * 7.0, .2, -.6); ear.castShadow = ear.receiveShadow = true; head.add(ear); });
+  torso = new T.Group(); scene.add(torso);
+  const neck = new T.Mesh(new T.CylinderGeometry(3.9, 4.6, 12, 48), clay); neck.position.set(0, -12.5, -.8); neck.castShadow = neck.receiveShadow = true; torso.add(neck);
+  const shoulders = new T.Mesh(new T.CapsuleGeometry(5.6, 21, 12, 48), clay); shoulders.rotation.z = Math.PI / 2; shoulders.scale.set(1, 1, .78); shoulders.position.set(0, -20.5, -1.2);
+  shoulders.castShadow = shoulders.receiveShadow = true; torso.add(shoulders);
+  const chest = new T.Mesh(new T.SphereGeometry(1, 64, 48), clay); chest.scale.set(13.5, 10, 7.2); chest.position.set(0, -27, -.6); chest.castShadow = chest.receiveShadow = true; torso.add(chest);
+} else {
+  anchorLocal = v3(0, 6.3, -3.2);      // a Santa hat sits down over the top of the head, fur trim around the forehead      // where the crown of your head is, relative to the face tracker (as on 11/12)
+  // invisible: hides only the part of the brim that's behind your head; never covers your face
+  if (CONFIG.hideBrimBehindHead) { occ = new T.Mesh(new T.SphereGeometry(1, 48, 32), new T.MeshBasicMaterial({ colorWrite: false })); occ.renderOrder = -1; head.add(occ); }
+}
+
+/* =====================================================================
+   PHYSICS: the hat is a heavy, damped body. Two sway modes (whole hat + tip)
+   are driven by the head's real motion: acceleration, turning, and tilt
+   against gravity. Integrated at 240 Hz, so it stays smooth.
+   ===================================================================== */
+let pts = [];
+const headPos = v3(), headQuat = new T.Quaternion();
+let anchor = v3();
+const M1 = { x: 0, z: 0, vx: 0, vz: 0 }, M2 = { x: 0, z: 0, vx: 0, vz: 0 };   // sway angles (radians) in head space
+const hatQuat = new T.Quaternion();     // head orientation + the shared base tilt
+const motion = { pPrev: null, qPrev: null, vel: v3(), acc: v3(), w: v3(), alpha: v3() };   // smoothed head motion (head space)
+const headUp = () => v3(0, 1, 0).applyQuaternion(headQuat);
+const bendLocal = () => v3(CONFIG.droopSide * .85, 0, -.55).normalize();
+const bendDir = () => bendLocal().applyQuaternion(hatQuat);
+const restBend = i => CONFIG.droop * .42 * Math.pow(i / (N - 1), 1.5) * (1 - Math.max(-.25, Math.min(1.1, stand.v)));
+function rotTowards(dir, toward, ang) { const ax = v3().crossVectors(dir, toward); if (ax.lengthSq() < 1e-8) return dir.clone(); return dir.clone().applyAxisAngle(ax.normalize(), ang); }
+function restLocal() {     // the hat's resting spine, in head space (relative to the anchor)
+  const d = dims(), b = bendLocal(), out = [v3()]; let dir = v3(0, 1, 0), p = v3();
+  for (let i = 1; i < N; i++) { dir = rotTowards(dir, b, restBend(i)); p = p.clone().addScaledVector(dir, d.seg); out.push(p); }
+  return out;
+}
+function resetChain() { M1.x = M1.z = M1.vx = M1.vz = 0; M2.x = M2.z = M2.vx = M2.vz = 0; buildSpine(); charm.p = pts[N - 1].clone().add(v3(0, -2.6, 0)); charm.v.set(0, 0, 0); charm.tipPrev = pts[N - 1].clone(); }
+
+// measure the head's motion each frame (smoothed so camera noise can't make the hat twitch)
+function measureMotion(dt) {
+  if (!dt) return;
+  const inv = headQuat.clone().invert();
+  if (motion.pPrev) {
+    const v = anchor.clone().sub(motion.pPrev).divideScalar(dt);
+    const a = v.clone().sub(motion.vel).divideScalar(dt);
+    motion.vel.lerp(v, .35); motion.acc.lerp(a.applyQuaternion(inv), .18);
+    const dq = headQuat.clone().multiply(motion.qPrev.clone().invert());
+    if (dq.w < 0) { dq.x *= -1; dq.y *= -1; dq.z *= -1; dq.w *= -1; }
+    const ang = 2 * Math.acos(Math.min(1, dq.w)), sn = Math.sqrt(Math.max(1e-9, 1 - dq.w * dq.w));
+    const w = v3(dq.x / sn, dq.y / sn, dq.z / sn).multiplyScalar(ang / dt).applyQuaternion(inv);
+    const al = w.clone().sub(motion.w).divideScalar(dt);
+    motion.w.lerp(w, .35); motion.alpha.lerp(al, .15);
+  }
+  motion.pPrev = anchor.clone(); motion.qPrev = headQuat.clone();
+}
+
+function stepPhysics(dt) {
+  // stand-up spring: a little overshoot and wobble, then holds
+  const sw = 7.5, sz = .5;
+  stand.vel += (sw * sw * (stand.target - stand.v) - 2 * sz * sw * stand.vel) * dt; stand.v += stand.vel * dt;
+  const wt = CONFIG.weight, flop = CONFIG.floppiness;
+  const w1 = 5.2 / Math.sqrt(wt) * (1.15 - .15 * flop), z1 = .55 + .12 * wt;     // whole-hat sway: slow, well damped
+  const w2 = 8.5 / Math.sqrt(wt) * (1.15 - .15 * flop), z2 = .45 + .1 * wt;      // tip: a little quicker, follows behind
+  const gain = .0045 * flop, d = dims();
+  // forces in head space (x = right, z = forward)
+  const gL = v3(0, -981 * CONFIG.gravity, 0).applyQuaternion(headQuat.clone().invert());
+  const tipR = restLocal()[N - 1];
+  const tang = v3().crossVectors(motion.alpha, tipR);                // turning makes the tip lag behind
+  const fx = (-motion.acc.x - tang.x * .45 + gL.x * .9) * gain, fz = (-motion.acc.z - tang.z * .45 + gL.z * .9) * gain;
+  const lim = .26;
+  for (const [M, w, z, k] of [[M1, w1, z1, 1], [M2, w2, z2, .8]]) {
+    const ax = -w * w * M.x - 2 * z * w * M.vx + fx * w * w * k, az = -w * w * M.z - 2 * z * w * M.vz + fz * w * w * k;
+    M.vx += ax * dt; M.vz += az * dt; M.x += M.vx * dt; M.z += M.vz * dt;
+    M.x = Math.max(-lim, Math.min(lim, M.x)); M.z = Math.max(-lim, Math.min(lim, M.z));
+  }
+}
+
+const BASE_TILT = .22;                 // how much of the sway tips the whole hat (brim included)
+function baseTiltQuat() {
+  const mag = Math.hypot(M1.x, M1.z) * BASE_TILT;
+  return mag > 1e-6 ? new T.Quaternion().setFromAxisAngle(v3(M1.z, 0, -M1.x).normalize(), mag) : new T.Quaternion();
+}
+function buildSpine() {
+  const d = dims(), b = bendLocal(); pts = [];
+  const tilt = baseTiltQuat();
+  let dir = v3(0, 1, 0), p = v3(); const local = [p.clone()];
+  for (let i = 1; i < N; i++) {
+    const t = i / (N - 1);
+    dir = rotTowards(dir, b, restBend(i));
+    const flex = 1 - BASE_TILT;          // the rest of the sway bends the crown above the base
+    const sx = M1.x * flex * Math.pow(t, 1.1) + M2.x * Math.pow(t, 3), sz = M1.z * flex * Math.pow(t, 1.1) + M2.z * Math.pow(t, 3);
+    const mag = Math.hypot(sx, sz); let dd = dir;
+    if (mag > 1e-5) dd = dir.clone().applyAxisAngle(v3(sz / mag, 0, -sx / mag), mag);
+    p = p.clone().addScaledVector(dd, d.seg); local.push(p);
+  }
+  const full = headQuat.clone().multiply(tilt); hatQuat.copy(full);
+  for (const q of local) pts.push(q.applyQuaternion(full).add(anchor));
+}
+
+// the charm: a real damped pendulum hanging from the tip
+const charm = { p: v3(), v: v3(), tipPrev: null, q: new T.Quaternion() };
+function stepCharm(dt, tip, tipVel) {
+  const L = 1.4 * CONFIG.hatScale * autoScale, g = v3(0, -981 * CONFIG.gravity, 0);   // the pom-pom sits right at the tip and bounces
+  const drag = 1.6 + .8 * CONFIG.weight;
+  charm.v.addScaledVector(g, dt).multiplyScalar(Math.exp(-drag * dt));
+  charm.p.addScaledVector(charm.v, dt);
+  const dv = charm.p.clone().sub(tip), l = dv.length() || 1, n = dv.divideScalar(l);
+  const maxA = 1.0;                                                                    // never swings more than ~57° from hanging straight down
+  const ang = Math.acos(Math.max(-1, Math.min(1, -n.y)));
+  if (ang > maxA) { const hz = v3(n.x, 0, n.z).normalize(); n.copy(hz.multiplyScalar(Math.sin(maxA))).add(v3(0, -Math.cos(maxA), 0)); }
+  charm.p.copy(tip).addScaledVector(n, L);
+  const rel = charm.v.clone().sub(tipVel); charm.v.addScaledVector(n, -rel.dot(n));      // a cord can't stretch
+}
+
+/* =====================================================================
+   MESH UPDATE: sweep the cone along the spine, with soft folds that live
+   where the leather bends, and baked occlusion in vertex colors
+   ===================================================================== */
+const curve = new T.CatmullRomCurve3([], false, 'centripetal');
+const CREASES = [{ u: .36, w: .024, a: .07 }, { u: .47, w: .022, a: .1 }, { u: .57, w: .02, a: .11 }, { u: .66, w: .018, a: .1 }, { u: .75, w: .016, a: .08 }, { u: .83, w: .014, a: .06 }];
+const Pf = [], Tf = [], Nf = [], Bf = [];
+for (let i = 0; i < RINGS; i++) { Pf.push(v3()); Tf.push(v3()); Nf.push(v3()); Bf.push(v3()); }
+const _dir = v3(), _k = v3(), _b = v3();
+function updateMeshes(time) {
+  curve.points = pts.map(p => p.clone().sub(anchor)); curve.updateArcLengths();
+  for (let i = 0; i < RINGS; i++) { const u = i / (RINGS - 1); curve.getPointAt(u, Pf[i]); curve.getTangentAt(u, Tf[i]).normalize(); }
+  const n = v3(1, 0, 0).applyQuaternion(hatQuat); n.addScaledVector(Tf[0], -n.dot(Tf[0])).normalize();
+  for (let i = 0; i < RINGS; i++) { if (i) n.addScaledVector(Tf[i], -n.dot(Tf[i])).normalize(); Nf[i].copy(n); Bf[i].crossVectors(Tf[i], n).normalize(); }
+  const bWorld = bendDir();
+  const pos = coneGeo.attributes.position.array, col = coneGeo.attributes.color.array;
+  for (let i = 0; i < RINGS; i++) {
+    const u = i / (RINGS - 1), r = coneRadius(u);
+    // bend direction at this ring (inside of the curve), and how hard it bends
+    _k.subVectors(Tf[Math.min(RINGS - 1, i + 2)], Tf[Math.max(0, i - 2)]);
+    const kap = _k.length() * 6;
+    _b.copy(bWorld).addScaledVector(Tf[i], -bWorld.dot(Tf[i])).normalize();
+    if (kap > .02) _b.lerp(_k.normalize(), Math.min(1, kap)).normalize();
+    const bendAmt = .55 + Math.min(1.2, kap * 1.6);
+    const lumpFade = Math.min(1, Math.max(0, (u - .1) / .12));
+    for (let j = 0; j <= SEG; j++) {
+      const th = j / SEG * Math.PI * 2;
+      _dir.copy(Nf[i]).multiplyScalar(Math.cos(th)).addScaledVector(Bf[i], Math.sin(th));
+      const inner = Math.max(0, _dir.dot(_b)), side = .25 + .75 * Math.pow(inner, 1.6);
+      let disp = 0;
+      for (let c = 0; c < CREASES.length; c++) {
+        const C = CREASES[c], x = u - C.u - .018 * Math.sin(th * 2 + c * 1.7);
+        const groove = -Math.exp(-(x * x) / (C.w * C.w)) + .38 * Math.exp(-((x + 1.7 * C.w) ** 2) / (1.4 * C.w * C.w)) + .38 * Math.exp(-((x - 1.7 * C.w) ** 2) / (1.4 * C.w * C.w));
+        disp += C.a * groove * side * bendAmt;
+      }
+      const lumps = (.022 * Math.sin(2 * th + u * 3 + .4) + .016 * Math.sin(3 * th - u * 6 + 1.2) + .008 * Math.sin(5 * th + u * 9)) * lumpFade;
+      let dth = Math.abs(th - 5.2); dth = Math.min(dth, 6.283 - dth);
+      const dent = -.06 * Math.exp(-(dth * dth / .25 + (u - .28) ** 2 / .006));
+      const rr = r * (1 + disp + lumps + dent);
+      const k = (i * (SEG + 1) + j) * 3, P = Pf[i];
+      pos[k] = P.x + _dir.x * rr; pos[k + 1] = P.y + _dir.y * rr; pos[k + 2] = P.z + _dir.z * rr;
+      // baked occlusion: valleys darker, ridges a touch lighter, tip slightly darker
+      const shade = 1 + Math.max(-.6, Math.min(.14, (disp + dent) * 5.5)) - u * .08;
+      col[k] = col[k + 1] = col[k + 2] = shade;
+    }
+  }
+  coneGeo.attributes.position.needsUpdate = true; coneGeo.attributes.color.needsUpdate = true; coneGeo.computeVertexNormals();
+
+  // band: grosgrain ribbon with rounded edges
+  const bp = bandGeo.attributes.position.array, v0 = .004, v1 = .085;
+  for (let i = 0; i < BAND_R; i++) {
+    const t = i / (BAND_R - 1), u = v0 + (v1 - v0) * t, fi = Math.round(u * (RINGS - 1)), p = curve.getPointAt(u);
+    const r = coneRadius(u) + .22 + .14 * Math.sqrt(Math.sin(t * Math.PI));
+    for (let j = 0; j <= SEG; j++) {
+      const th = j / SEG * Math.PI * 2; _dir.copy(Nf[fi]).multiplyScalar(Math.cos(th)).addScaledVector(Bf[fi], Math.sin(th));
+      const k = (i * (SEG + 1) + j) * 3; bp[k] = p.x + _dir.x * r; bp[k + 1] = p.y + _dir.y * r; bp[k + 2] = p.z + _dir.z * r;
+    }
+  }
+  bandGeo.attributes.position.needsUpdate = true; bandGeo.computeVertexNormals();
+
+  // buckle: on the band, a little off to the side of the front
+  const ub = (v0 + v1) / 2, pb = curve.getPointAt(ub), tb = curve.getTangentAt(ub).normalize();
+  const front = v3(0, 0, 1).applyQuaternion(hatQuat); front.addScaledVector(tb, -front.dot(tb)).normalize();
+  const out = front.clone().applyAxisAngle(tb, CONFIG.droopSide * .55);
+  buckle.position.copy(pb).addScaledVector(out, coneRadius(ub) + .5);
+  const m = new T.Matrix4(), xAx = v3().crossVectors(tb, out).normalize();
+  m.makeBasis(xAx, tb, out); buckle.quaternion.setFromRotationMatrix(m);
+
+  brimPivot.quaternion.copy(hatQuat); brimPivot.scale.setScalar(autoScale); buckle.scale.setScalar(autoScale); charmGroup.scale.setScalar(autoScale);
+
+  // charm + cord
+  const tipW = pts[N - 1], sd = charm.p.clone().sub(tipW), down = sd.clone().normalize();
+  // stable orientation: hang along the cord, face the head's forward direction (no flipping)
+  const cy = down.clone().negate(), cf = v3(0, 0, 1).applyQuaternion(headQuat);
+  let cx = v3().crossVectors(cy, cf); if (cx.lengthSq() < 1e-6) cx = v3(1, 0, 0).applyQuaternion(headQuat); cx.normalize();
+  const cz = v3().crossVectors(cx, cy).normalize();
+  const target = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(cx, cy, cz));
+  if (charm.q.dot(target) < 0) target.set(-target.x, -target.y, -target.z, -target.w);
+  charm.q.slerp(target, .2);
+  charmGroup.position.copy(charm.p).addScaledVector(down, .2); charmGroup.quaternion.copy(charm.q);
+  cord.position.copy(tipW).addScaledVector(sd, .5); cord.quaternion.setFromUnitVectors(v3(0, 1, 0), down); cord.scale.set(autoScale, sd.length(), autoScale);
+  charmGroup.visible = CONFIG.charm && appear > .5 && !IS_BACK; cord.visible = false;
+}
+
+let lastTip = null;
+function updateSparkles(dt, time) {
+  const P = pGeo.attributes.position.array, Cc = pGeo.attributes.color.array;
+  if (CONFIG.sparkles && pts.length && appear > .5) {
+    const tip = pts[N - 1];
+    if (lastTip) { const sp = tip.distanceTo(lastTip) / Math.max(dt, 1e-3), want = Math.max(0, sp - 60) * dt * .3;
+      for (let k = 0; k < Math.floor(want + Math.random()) && sparks.length < MAXP - MOTES; k++)
+        sparks.push({ p: tip.clone(), v: v3((Math.random() - .5) * 18, 6 + Math.random() * 12, (Math.random() - .5) * 18), age: 0, life: .5 + Math.random() * .7, c: SPARK[Math.random() * 5 | 0] }); }
+    lastTip = tip.clone();
+  }
+  for (const s of sparks) { s.age += dt; s.p.addScaledVector(s.v, dt); s.v.y -= 10 * dt; }
+  while (sparks.length && sparks[0].age > sparks[0].life) sparks.shift();
+  let n = 0;
+  if (CONFIG.sparkles && pts.length) {
+    const d = dims(), up = headUp(), sx = v3(1, 0, 0).applyQuaternion(headQuat), fz = v3(0, 0, 1).applyQuaternion(headQuat);
+    for (const m of motes) {
+      const a = m.a + time * m.s, y = m.h * d.height * .9, r = (coneRadius(m.h) + 6) * m.r + 2;
+      const p = anchor.clone().addScaledVector(up, y + Math.sin(time * .6 + m.a) * 1.5).addScaledVector(sx, Math.cos(a) * r).addScaledVector(fz, Math.sin(a) * r);
+      const tw = (.25 + .25 * Math.sin(time * 2.4 + m.a * 5)) * appear;
+      P[n * 3] = p.x; P[n * 3 + 1] = p.y; P[n * 3 + 2] = p.z; Cc[n * 3] = m.c.r * tw; Cc[n * 3 + 1] = m.c.g * tw; Cc[n * 3 + 2] = m.c.b * tw; n++;
+    }
+  }
+  for (const s of sparks) { const k = Math.max(0, 1 - s.age / s.life) * .8;
+    P[n * 3] = s.p.x; P[n * 3 + 1] = s.p.y; P[n * 3 + 2] = s.p.z; Cc[n * 3] = s.c.r * k; Cc[n * 3 + 1] = s.c.g * k; Cc[n * 3 + 2] = s.c.b * k; n++; }
+  pGeo.setDrawRange(0, n); pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
+}
+
+/* =====================================================================
+   POSE: demo controller or face tracking
+   ===================================================================== */
+let poseOk = false, lastSeen = -1e9, appear = 0;
+const fitAnchor = v3();
+function setPose(pos, quat, now, anchorWorld) {
+  const s = DEMO ? 0 : Math.max(0, Math.min(.9, CONFIG.smoothing));
+  if (!poseOk) { headPos.copy(pos); headQuat.copy(quat); if (anchorWorld) fitAnchor.copy(anchorWorld); }
+  headPos.lerp(pos, 1 - s); headQuat.slerp(quat, 1 - s);
+  head.position.copy(headPos); head.quaternion.copy(headQuat);
+  if (anchorWorld) { fitAnchor.lerp(anchorWorld, 1 - s); anchor = fitAnchor.clone(); }
+  else { const a = anchorLocal.clone(); if (!DEMO) { a.y += CONFIG.sitHeight; a.z += CONFIG.sitDepth; } anchor = a.applyQuaternion(headQuat).add(headPos); }
+  if (!poseOk) resetChain();
+  poseOk = true; lastSeen = now;
+}
+
+const demo = { target: v3(), pos: v3(), vel: v3(), yaw: 0, pitch: 0, roll: 0, vy: 0, vp: 0, vr: 0, action: null, actionT: 0, idle: 0, view: 0, camDist: 120 };
+let dragOffset = null;
+const ray = new T.Raycaster(), plane = new T.Plane(v3(0, 0, 1), 0);
+function pointerWorld(e) { const r = canvas.getBoundingClientRect();
+  ray.setFromCamera({ x: (e.clientX - r.left) / r.width * 2 - 1, y: -(e.clientY - r.top) / r.height * 2 + 1 }, camera);
+  const p = v3(); return ray.ray.intersectPlane(plane, p) ? p : null; }
+let demoPen = false, demoStroke = null, demoInk = 0;
+const penPt = e => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * pen.W, y: (e.clientY - r.top) / r.height * pen.H }; };
+if (DEMO) {
+  canvas.addEventListener('pointerdown', e => { if (!demoPen) return; canvas.setPointerCapture(e.pointerId);
+    demoStroke = { col: CONFIG.inkColors[demoInk++ % CONFIG.inkColors.length], pts: [] }; pen.strokes.push(demoStroke); addPoint(demoStroke, penPt(e)); }, true);
+  canvas.addEventListener('pointermove', e => { if (demoPen && demoStroke) addPoint(demoStroke, penPt(e)); }, true);
+  canvas.addEventListener('pointerup', () => { demoStroke = null; }, true);
+  canvas.addEventListener('pointerdown', e => { if (demoPen) return; canvas.setPointerCapture(e.pointerId); const p = pointerWorld(e); if (p) dragOffset = demo.target.clone().sub(p); demo.idle = 0; });
+  canvas.addEventListener('pointermove', e => { if (demoPen || !dragOffset) return; const p = pointerWorld(e); if (p) demo.target.copy(p.add(dragOffset)); demo.idle = 0; });
+  const end = () => { dragOffset = null; }; canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
+}
+function spring(x, v, target, dt, w) { const f = 1 + 2 * dt * w, oo = w * w, hoo = dt * oo, hhoo = dt * hoo, det = 1 / (f + hhoo);
+  return [det * (f * x + dt * v + hhoo * target), det * (v + hoo * (target - x))]; }
+function demoBounds() {
+  const halfH = demo.camDist * Math.tan(T.MathUtils.degToRad(camera.fov / 2)), halfW = halfH * camera.aspect;
+  const pr = document.getElementById('panel').getBoundingClientRect(), r = canvas.getBoundingClientRect(), wide = r.width >= 760;
+  const bottomFrac = wide ? 1 : Math.min(1, (pr.top - r.top) / r.height), rightFrac = wide ? (pr.left - r.left) / r.width : 1;
+  return { x0: -halfW + 22, x1: -halfW + rightFrac * 2 * halfW - 24, y0: -halfH + (1 - bottomFrac) * 2 * halfH + 30, y1: halfH - 46 * CONFIG.hatHeight * (1 + (CONFIG.standHeight - 1) * stand.target) - 10 };
+}
+function demoPose(dt, t, now) {
+  demo.idle += dt; const B = demoBounds();
+  if (!dragOffset && demo.idle > 5) demo.target.set((B.x0 + B.x1) / 2 + Math.sin(t * .4) * (B.x1 - B.x0) * .12, (B.y0 + Math.max(B.y0, B.y1)) / 2, 0);
+  demo.target.x = Math.max(B.x0, Math.min(B.x1, demo.target.x)); demo.target.y = Math.max(B.y0, Math.min(Math.max(B.y0, B.y1), demo.target.y));
+  const before = demo.pos.clone(); demo.pos.lerp(demo.target, Math.min(1, dt * 10));
+  demo.vel.lerp(demo.pos.clone().sub(before).divideScalar(Math.max(dt, 1e-3)), .25);
+  let ty = Math.max(-.6, Math.min(.6, demo.vel.x * .005)), tp = Math.max(-.3, Math.min(.3, -demo.vel.y * .004)), tr = Math.max(-.25, Math.min(.25, -demo.vel.x * .0025));
+  if (!dragOffset && demo.idle > 2) { ty += Math.sin(t * .6) * .22; tp += Math.sin(t * .37) * .06; }
+  if (demo.action) {
+    demo.actionT += dt; const k = demo.actionT;
+    if (demo.action === 'shake') { ty += Math.sin(k * Math.PI * 2 * 1.8) * .45 * Math.max(0, 1 - k / 1.8); if (k > 1.8) demo.action = null; }
+    if (demo.action === 'nod') { tp += Math.sin(k * Math.PI * 2 * 1.7) * .32 * Math.max(0, 1 - k / 1.8); if (k > 1.6) demo.action = null; }
+    if (demo.action === 'look') {
+      const keys = [[0, 0, 0], [.7, .8, 0], [1.6, -.8, 0], [2.4, 0, -.35], [3.1, 0, .3], [3.8, .45, -.12], [4.5, 0, 0]];
+      let a = keys[0], b = keys[keys.length - 1];
+      for (let i = 0; i < keys.length - 1; i++) if (k >= keys[i][0] && k < keys[i + 1][0]) { a = keys[i]; b = keys[i + 1]; break; }
+      const f = b[0] > a[0] ? Math.min(1, (k - a[0]) / (b[0] - a[0])) : 1, e = f * f * (3 - 2 * f);
+      ty += a[1] + (b[1] - a[1]) * e; tp += a[2] + (b[2] - a[2]) * e; if (k > 4.6) demo.action = null;
+    }
+  }
+  const w = demo.action ? 20 : 11;
+  [demo.yaw, demo.vy] = spring(demo.yaw, demo.vy, ty, dt, w); [demo.pitch, demo.vp] = spring(demo.pitch, demo.vp, tp, dt, w); [demo.roll, demo.vr] = spring(demo.roll, demo.vr, tr, dt, 9);
+  setPose(demo.pos, new T.Quaternion().setFromEuler(new T.Euler(demo.pitch, demo.yaw, demo.roll, 'YXZ')), now);
+  torso.position.copy(demo.pos); torso.rotation.set(0, demo.yaw * .2, demo.roll * .25);
+}
+
+let landmarker = null, lastVideoTime = -1, handLm = null;
+// Open the camera to track. Goes straight for the named camera (OBS Virtual Camera) and never
+// grabs a webcam OBS is already using; if names aren't visible yet, tries cameras one by one.
+async function openTrackingCamera() {
+  const want = CONFIG.cameraName.toLowerCase();
+  const open = id => navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: id }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+  const list = async () => (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  let devs = await list();
+  const named = devs.find(d => d.label && d.label.toLowerCase().includes(want));
+  if (named) return open(named.deviceId);
+  // names hidden until a camera has been opened once: try each camera, preferring ones that aren't busy
+  let first = null, lastErr = null;
+  for (const d of devs) {
+    try { first = await open(d.deviceId); break; } catch (e) { lastErr = e; }
+  }
+  if (!first) throw lastErr || new Error('No camera available');
+  devs = await list();
+  const match = devs.find(d => d.label && d.label.toLowerCase().includes(want));
+  const cur = first.getVideoTracks()[0].getSettings().deviceId;
+  if (match && match.deviceId !== cur) {
+    first.getTracks().forEach(t => t.stop());
+    return open(match.deviceId);
+  }
+  if (!match) console.warn('[hat] "' + CONFIG.cameraName + '" not found; using', first.getVideoTracks()[0].label, 'from', devs.map(d => d.label));
+  return first;
+}
+async function startTracking() {
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+      throw new Error('Camera access is blocked. Load this page from an https:// link, and start OBS with --enable-media-stream --use-fake-ui-for-media-stream.');
+    setStatus('Opening camera…');
+    const stream = await openTrackingCamera();
+    video.srcObject = stream; await video.play();
+    setStatus('Loading face tracker…');
+    const { FaceLandmarker, FilesetResolver } = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+    const files = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    const opts = dlg => ({ baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task', delegate: dlg },
+      runningMode: 'VIDEO', numFaces: 1, outputFacialTransformationMatrixes: true, outputFaceBlendshapes: true });
+    try { landmarker = await FaceLandmarker.createFromOptions(files, opts('GPU')); } catch (e) { landmarker = await FaceLandmarker.createFromOptions(files, opts('CPU')); }
+    try { WFX.files = files; } catch (e) {}
+    if (pen.on || ((CONFIG.snowGesture || CONFIG.snowball) && !IS_BACK)) {
+      const { HandLandmarker } = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+      const hopts = dlg => ({ baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate: dlg },
+        runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: .6, minHandPresenceConfidence: .5, minTrackingConfidence: .5 });
+      try { handLm = await HandLandmarker.createFromOptions(files, hopts('GPU')); } catch (e) { try { handLm = await HandLandmarker.createFromOptions(files, hopts('CPU')); } catch (e2) { console.warn('[pen] hand tracker unavailable', e2); } }
+    }
+    setStatus('Tracking: ' + (stream.getVideoTracks()[0].label || 'camera'));
+  } catch (e) { setStatus('Face tracking unavailable: ' + (e.message || e)); }
+}
+const _m = new T.Matrix4(), _p = v3(), _q = new T.Quaternion(), _s = v3();
+let faceSize = 0;
+const blink = { closed: false, times: [], lastToggle: -1e9, li: -1, ri: -1 };
+const brow = { idx: null, base: null, up: false };
+// landmark (normalized image coords) -> camera-space point at a given depth
+function toCam(l, z) {
+  const d = v3(l.x * 2 - 1, -(l.y * 2 - 1), .5).unproject(camera).normalize();
+  return d.multiplyScalar(z / d.z);
+}
+function trackPose(now) {
+  if (!landmarker || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+  if (video.videoWidth) { const a = video.videoWidth / video.videoHeight; if (Math.abs(camera.aspect - a) > .001) { camera.aspect = a; camera.updateProjectionMatrix(); } }
+  SNOWG.fc++;
+  if (handLm && SNOWG.fc % 2 === 0) { try { const hr = handLm.detectForVideo(video, now); if (pen.on) penUpdate(hr, now); if (CONFIG.snowGesture) snowGesture(hr, now); if (wfxOK) WFX.onHands(hr, now); } catch (e) {} }
+  if (wfxOK) { try { WFX.track(now); } catch (e) {} }
+  processFace(landmarker.detectForVideo(video, now), now);
+}
+function processFace(res, now) {
+  const mats = res.facialTransformationMatrixes, lms = res.faceLandmarks;
+  if (lms && lms.length) SNOWG.top = lms[0][10].y;           // forehead height, for the snow gesture
+  if (mats && mats.length && wfxOK) { try { WFX.headZ = Math.min(-5, new T.Matrix4().fromArray(mats[0].data).elements[14]); } catch (e) {} }
+  if (!(mats && mats.length && lms && lms.length)) return;
+  _m.fromArray(mats[0].data); _m.decompose(_p, _q, _s);
+  const lm = lms[0], z = Math.min(-5, _p.z), q = _q.clone();
+  if (!CONFIG.autoFit) {
+    // steady tracking (as on 11/12): follow the face tracker's whole-head pose, fixed hat size
+    autoScale = CONFIG.fitSize; faceSize = 14.5 * CONFIG.fitSize;
+    setPose(_p.clone(), q, now);
+  } else {
+    // auto-fit: measure your forehead top (10), chin (152), cheek edges (234, 454); heavily smoothed
+    const top = toCam(lm[10], z), chin = toCam(lm[152], z), cl = toCam(lm[234], z), cr = toCam(lm[454], z);
+    const size = Math.max(cl.distanceTo(cr), top.distanceTo(chin) * .8);
+    faceSize = faceSize ? faceSize + (size - faceSize) * .03 : size;
+    autoScale = faceSize / 14.5 * CONFIG.fitSize;
+    const up = v3(0, 1, 0).applyQuaternion(q), back = v3(0, 0, -1).applyQuaternion(q);
+    const anchorW = top.clone().addScaledVector(up, faceSize * .1 + CONFIG.sitHeight).addScaledVector(back, faceSize * .42 - CONFIG.sitDepth);
+    const center = top.clone().addScaledVector(up, -faceSize * .45).addScaledVector(back, faceSize * .45);
+    setPose(center, q, now, anchorW);
+  }
+  if (occ) { occ.scale.set(faceSize * .47, faceSize * .62, faceSize * .5); occ.position.set(0, faceSize * .12, -faceSize * .12); }
+  const bs = res.faceBlendshapes && res.faceBlendshapes[0];
+  // eyebrow raise -> stand up (measured against your own resting brows)
+  if (bs && CONFIG.browStand) {
+    const cats = bs.categories;
+    if (!brow.idx) { brow.idx = {}; cats.forEach((c, i) => brow.idx[c.categoryName] = i); }
+    const g = n => (cats[brow.idx[n]] || {}).score || 0;
+    const raw = Math.max(g('browInnerUp'), (g('browOuterUpLeft') + g('browOuterUpRight')) / 2);
+    if (brow.base === null) brow.base = raw;
+    if (!brow.up) brow.base += (Math.min(raw, brow.base + .1) - brow.base) * .02;          // slowly learn your resting brows
+    const lift = raw - brow.base;
+    if (!brow.up && lift > CONFIG.browThreshold) brow.up = true;
+    else if (brow.up && lift < CONFIG.browThreshold * .55) brow.up = false;
+    stand.target = brow.up ? 1 : 0;
+  }
+  // triple-blink toggle
+  if (bs && CONFIG.blinkToggle > 0) {
+    const cats = bs.categories;
+    if (blink.li < 0) { blink.li = cats.findIndex(c => c.categoryName === 'eyeBlinkLeft'); blink.ri = cats.findIndex(c => c.categoryName === 'eyeBlinkRight'); }
+    const v = ((cats[blink.li] || {}).score || 0) * .5 + ((cats[blink.ri] || {}).score || 0) * .5;
+    if (!blink.closed && v > .55) { blink.closed = true; blink.times.push(now); }
+    else if (blink.closed && v < .3) blink.closed = false;
+    blink.times = blink.times.filter(t => now - t < CONFIG.blinkWindow * 1000);
+    if (blink.times.length >= CONFIG.blinkToggle && now - blink.lastToggle > 1500) { blink.times = []; blink.lastToggle = now; toggleHat(); }
+    if (DEBUG) setStatus('Tracking · blinks ' + blink.times.length + '/' + CONFIG.blinkToggle + ' · brows ' + (brow.up ? 'UP' : 'down') + ' · hat ' + (hatOn ? 'on' : 'off'));
+  }
+}
+
+/* =====================================================================
+   POOF: soft smoke puff in GACA purples, plus a sparkle burst
+   ===================================================================== */
+const smokeTex = (() => {
+  const S = 128, cv = document.createElement('canvas'); cv.width = cv.height = S; const c = cv.getContext('2d');
+  seed = 77;
+  for (let i = 0; i < 14; i++) {
+    const x = S / 2 + (rnd() - .5) * S * .38, y = S / 2 + (rnd() - .5) * S * .38, r = S * (.16 + rnd() * .2);
+    const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+  }
+  const t = new T.CanvasTexture(cv); t.encoding = T.sRGBEncoding; return t;
+})();
+const SMOKE_COLS = ['#EDECF6', '#C1BFFF', '#FFFFFF', '#C1BFFF', '#8F7FD6'];
+const puffs = [];
+for (let i = 0; i < 26; i++) {
+  const sp = new T.Sprite(new T.SpriteMaterial({ map: smokeTex, color: SMOKE_COLS[i % SMOKE_COLS.length], transparent: true, opacity: 0, depthWrite: false }));
+  sp.visible = false; sp.renderOrder = 5; scene.add(sp); puffs.push({ sp, age: 99, life: 1, v: v3(), s0: 1, s1: 1, rot: 0 });
+}
+function poof() {
+  if (!pts.length) return;
+  const d = dims(), c = anchor.clone().addScaledVector(headUp(), d.height * .32);
+  puffs.forEach((p, i) => {
+    const a = Math.random() * Math.PI * 2, e = (Math.random() - .3) * 1.2, sp = 12 + Math.random() * 26;
+    const dir = v3(Math.cos(a) * Math.cos(e), Math.sin(e) + .25, Math.sin(a) * Math.cos(e)).normalize();
+    p.sp.position.copy(c).addScaledVector(dir, Math.random() * 4 * autoScale);
+    p.v.copy(dir).multiplyScalar(sp * autoScale); p.v.y += 8 * autoScale;
+    p.age = -Math.random() * .08; p.life = .9 + Math.random() * .7;
+    p.s0 = (6 + Math.random() * 6) * autoScale; p.s1 = (20 + Math.random() * 16) * autoScale; p.rot = (Math.random() - .5) * 2;
+    p.sp.material.rotation = Math.random() * 6.28; p.sp.visible = true;
+  });
+  for (let k = 0; k < 40 && sparks.length < MAXP - MOTES; k++) {
+    const a = Math.random() * 6.28, e = (Math.random() - .2) * 1.4;
+    sparks.push({ p: c.clone(), v: v3(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e)).multiplyScalar((25 + Math.random() * 30) * autoScale),
+      age: 0, life: .6 + Math.random() * .7, c: SPARK[Math.random() * 5 | 0] });
+  }
+}
+function updatePuffs(dt) {
+  for (const p of puffs) {
+    if (!p.sp.visible) continue;
+    p.age += dt; if (p.age < 0) { p.sp.material.opacity = 0; continue; }
+    const t = p.age / p.life; if (t >= 1) { p.sp.visible = false; continue; }
+    p.sp.position.addScaledVector(p.v, dt); p.v.multiplyScalar(Math.exp(-2.6 * dt)); p.v.y += 6 * autoScale * dt;
+    const s = p.s0 + (p.s1 - p.s0) * (1 - Math.pow(1 - t, 2.5)); p.sp.scale.set(s, s, 1);
+    p.sp.material.rotation += p.rot * dt;
+    p.sp.material.opacity = Math.min(1, p.age / .1) * Math.pow(1 - t, 1.6) * .85;
+  }
+}
+// on/off: the hat shows when it's switched on AND a face is in view
+let hatOn = CONFIG.startOn, shown = false, showT = 0, hideMode = 'quiet', pendingPoof = true;
+function toggleHat() { hatOn = !hatOn; pendingPoof = true; }
+function appearScale(dtSince, showing) {
+  if (showing) {
+    const t = dtSince - .1; if (t <= 0) return 0;                     // smoke covers the first moment
+    const k = Math.min(1, t / .45); return 1 + 1.15 * Math.pow(k - 1, 3) * (k < 1 ? 1 : 0) + .12 * Math.sin(k * Math.PI) * (1 - k);
+  }
+  const len = hideMode === 'poof' ? .16 : .35, k = Math.min(1, dtSince / len);
+  return 1 - k * k;
+}
+
+/* =====================================================================
+   AIR PEN: pinch to draw (index / middle / ring = three colors), wave to erase
+   ===================================================================== */
+const penCv = document.getElementById('pen'), pctx = penCv.getContext('2d');
+const inkCv = document.createElement('canvas'), ictx = inkCv.getContext('2d');      // ink is drawn once, kept here
+const fadeCv = document.createElement('canvas'), fctx = fadeCv.getContext('2d');   // copy that dissolves on erase
+const pen = { on: CONFIG.airPen && !IS_BACK, hands: {}, strokes: [], fadeT: -1, sparks: [], lastErase: -1e9, W: 1, H: 1, s: 1 };
+function penResize(W, H) {
+  for (const c of [penCv, inkCv, fadeCv]) { c.width = W; c.height = H; }
+  pen.W = W; pen.H = H; pen.s = H / 1080; redrawInk();
+}
+function strokeStyle(ctx, col, w, glow) {
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = col; ctx.lineWidth = w;
+  ctx.shadowColor = col; ctx.shadowBlur = glow ? 16 * pen.s * CONFIG.inkGlow : 0;
+}
+function drawSeg(ctx, a, b, c, col) {        // smooth segment through midpoints, with a bright core
+  const w = CONFIG.inkWidth * pen.s;
+  const m1 = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, m2 = { x: (b.x + c.x) / 2, y: (b.y + c.y) / 2 };
+  strokeStyle(ctx, col, w, true); ctx.beginPath(); ctx.moveTo(m1.x, m1.y); ctx.quadraticCurveTo(b.x, b.y, m2.x, m2.y); ctx.stroke();
+  ctx.shadowBlur = 0; ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = w * .32;
+  ctx.beginPath(); ctx.moveTo(m1.x, m1.y); ctx.quadraticCurveTo(b.x, b.y, m2.x, m2.y); ctx.stroke();
+}
+function redrawInk() {
+  ictx.clearRect(0, 0, pen.W, pen.H);
+  for (const s of pen.strokes) for (let i = 0; i < s.pts.length; i++) {
+    const a = s.pts[Math.max(0, i - 2)], b = s.pts[Math.max(0, i - 1)], c = s.pts[i]; drawSeg(ictx, a, b, c, s.col);
+  }
+}
+function addPoint(st, p) {
+  const n = st.pts.length, last = st.pts[n - 1];
+  if (last && Math.hypot(p.x - last.x, p.y - last.y) < 1.5 * pen.s) return;
+  st.pts.push(p); const k = st.pts.length;
+  drawSeg(ictx, st.pts[Math.max(0, k - 3)], st.pts[Math.max(0, k - 2)], st.pts[k - 1], st.col);
+}
+function eraseInk(now) {
+  if (!pen.strokes.length || now - pen.lastErase < 1200) return;
+  pen.lastErase = now;
+  fctx.clearRect(0, 0, pen.W, pen.H); fctx.drawImage(inkCv, 0, 0); pen.fadeT = 0;
+  for (const s of pen.strokes) for (let i = 0; i < s.pts.length; i += 3)            // sparkles lift off the ink
+    if (pen.sparks.length < 900) pen.sparks.push({ x: s.pts[i].x, y: s.pts[i].y, vx: (Math.random() - .5) * 90 * pen.s, vy: (-40 - Math.random() * 120) * pen.s, age: 0, life: .5 + Math.random() * .6, col: s.col });
+  pen.strokes = []; ictx.clearRect(0, 0, pen.W, pen.H);
+  for (const k in pen.hands) pen.hands[k].stroke = null;
+}
+const FINGERS = [8, 12, 16];
+function penUpdate(res, now) {
+  if (!pen.on) return;
+  const seen = {};
+  const lms = (res && res.landmarks) || [], hs = (res && res.handednesses) || [];
+  lms.forEach((lm, i) => {
+    const key = (hs[i] && hs[i][0] && hs[i][0].categoryName) || ('h' + i); seen[key] = true;
+    const H = pen.hands[key] || (pen.hands[key] = { stroke: null, finger: -1, p: null, xs: [], dir: 0, ext: null, flips: [], lastSeen: 0 });
+    H.lastSeen = now;
+    const P = j => ({ x: lm[j].x * pen.W, y: lm[j].y * pen.H });
+    const scale = Math.hypot(P(0).x - P(9).x, P(0).y - P(9).y) || 1;
+    // which finger (if any) is pinching the thumb
+    const ratios = FINGERS.map(f => Math.hypot(P(4).x - P(f).x, P(4).y - P(f).y) / scale);
+    let finger = -1;
+    if (H.finger >= 0 && ratios[H.finger] < CONFIG.pinchStart * 1.5) finger = H.finger;     // keep drawing until clearly released
+    else { let best = 9; ratios.forEach((r, k) => { if (r < CONFIG.pinchStart && r < best) { best = r; finger = k; } }); }
+    const tip = finger >= 0 ? P(FINGERS[finger]) : P(8), th = P(4);
+    const raw = finger >= 0 ? { x: (tip.x + th.x) / 2, y: (tip.y + th.y) / 2 } : tip;
+    // adaptive smoothing: steady when slow, responsive when fast
+    if (!H.p) H.p = raw;
+    const sp = Math.hypot(raw.x - H.p.x, raw.y - H.p.y) / pen.s, a = Math.min(.85, .3 + sp * .02);
+    H.p = { x: H.p.x + (raw.x - H.p.x) * a, y: H.p.y + (raw.y - H.p.y) * a };
+    if (finger >= 0) {
+      if (!H.stroke || H.finger !== finger) { H.p = raw; H.stroke = { col: CONFIG.inkColors[finger % CONFIG.inkColors.length], pts: [] }; pen.strokes.push(H.stroke); }
+      addPoint(H.stroke, { x: H.p.x, y: H.p.y });
+    } else H.stroke = null;
+    H.finger = finger; H.drawing = finger >= 0;
+    // wave to erase: count quick left-right reversals of the wrist (only while not drawing)
+    const x = lm[0].x;
+    if (H.drawing) { H.flips = []; H.ext = x; H.dir = 0; }
+    else {
+      if (H.ext === null) H.ext = x;
+      const d = x - H.ext, dir = Math.sign(d);
+      if (Math.abs(d) > .045) {
+        if (H.dir && dir !== H.dir) H.flips.push(now);
+        H.dir = dir; H.ext = x;
+      } else if (dir === H.dir && Math.abs(d) > 0) H.ext = H.dir > 0 ? Math.max(H.ext, x) : Math.min(H.ext, x);
+      H.flips = H.flips.filter(t => now - t < 1100);
+      if (H.flips.length >= CONFIG.waveErase) { H.flips = []; eraseInk(now); }
+    }
+  });
+  for (const k in pen.hands) if (!seen[k]) { const H = pen.hands[k]; H.stroke = null; H.drawing = false; if (now - H.lastSeen > 300) H.p = null; }
+}
+function penRender(dt) {
+  if (!pen.on) return;
+  pctx.clearRect(0, 0, pen.W, pen.H);
+  pctx.drawImage(inkCv, 0, 0);
+  if (pen.fadeT >= 0) {                      // erased ink dissolves upward
+    pen.fadeT += dt; const k = pen.fadeT / .55;
+    if (k >= 1) pen.fadeT = -1;
+    else { pctx.save(); pctx.globalAlpha = (1 - k) * (1 - k); pctx.drawImage(fadeCv, 0, -k * 14 * pen.s); pctx.restore(); }
+  }
+  for (const s of pen.sparks) { s.age += dt; s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 60 * pen.s * dt; }
+  pen.sparks = pen.sparks.filter(s => s.age < s.life);
+  for (const s of pen.sparks) { const k = 1 - s.age / s.life; pctx.globalAlpha = k; pctx.fillStyle = s.col; pctx.shadowColor = s.col; pctx.shadowBlur = 8 * pen.s;
+    pctx.beginPath(); pctx.arc(s.x, s.y, (1.5 + 2.5 * k) * pen.s, 0, 7); pctx.fill(); }
+  pctx.globalAlpha = 1; pctx.shadowBlur = 0;
+  if (CONFIG.penCursor) for (const k in pen.hands) {        // aiming ring at your fingertip
+    const H = pen.hands[k]; if (!H.p || performance.now() - H.lastSeen > 250) continue;
+    const col = H.drawing ? CONFIG.inkColors[H.finger % CONFIG.inkColors.length] : 'rgba(255,255,255,.8)';
+    pctx.strokeStyle = col; pctx.fillStyle = col; pctx.lineWidth = 2 * pen.s;
+    pctx.beginPath(); pctx.arc(H.p.x, H.p.y, (H.drawing ? 5 : 9) * pen.s, 0, 7); H.drawing ? pctx.fill() : pctx.stroke();
+  }
+}
+
+/* =====================================================================
+   SNOWFALL ON COMMAND: raise one open hand above your head and wiggle your fingers (~1 s)
+   to start the snow; do it again to stop. Flakes fill real 3D space: the ones behind you
+   fall in the back layer, the ones in front of you in the front layer.
+   ===================================================================== */
+const SNOW = (() => {
+  const flakeTex = (() => { const S = 64, cv = document.createElement('canvas'); cv.width = cv.height = S; const c = cv.getContext('2d');
+    const g = c.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.35, 'rgba(255,255,255,.85)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g; c.fillRect(0, 0, S, S);
+    c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 2; c.translate(S / 2, S / 2);       // a faint six-armed crystal in the glow
+    for (let k = 0; k < 6; k++) { c.rotate(Math.PI / 3); c.beginPath(); c.moveTo(0, 0); c.lineTo(0, -S * .42); c.moveTo(0, -S * .22); c.lineTo(-S * .08, -S * .3); c.moveTo(0, -S * .22); c.lineTo(S * .08, -S * .3); c.stroke(); }
+    const t = new T.CanvasTexture(cv); return t; })();
+  const FRONT = !LAYER || IS_FRONT, BACK = !LAYER || IS_BACK;
+  const nF = FRONT ? 130 : 0, nB = BACK ? 360 : 0, n = nF + nB;
+  const geo = new T.BufferGeometry(), pos = new Float32Array(n * 3), size = new Float32Array(n), phase = [], speed = [], zs = [];
+  geo.setAttribute('position', new T.BufferAttribute(pos, 3).setUsage(T.DynamicDrawUsage));
+  geo.setAttribute('aSize', new T.BufferAttribute(size, 1));
+  const mat = new T.ShaderMaterial({ uniforms: { uTex: { value: flakeTex }, uScale: { value: 500 }, uLevel: { value: 0 } },
+    vertexShader: `uniform float uScale; attribute float aSize; void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = aSize * uScale / -mv.z; }`,
+    fragmentShader: `uniform sampler2D uTex; uniform float uLevel; void main() { vec4 c = texture2D(uTex, gl_PointCoord); float a = c.a * uLevel * .9; if (a < .02) discard; gl_FragColor = vec4(vec3(1.0, 1.0, 1.0), a); }`,
+    transparent: true, depthWrite: false, depthTest: true });
+  const pts = new T.Points(geo, mat); pts.frustumCulled = false; pts.visible = false; pts.renderOrder = 5; pts.matrixAutoUpdate = false; scene.add(pts);
+  const headZ = () => { camera.updateMatrixWorld(); const z = camera.worldToLocal(headPos.clone()).z; return isFinite(z) && z < -15 ? z : -60; };
+  const R = (a, b) => a + Math.random() * (b - a);
+  const spread = z => { const h = -z * Math.tan(T.MathUtils.degToRad(camera.fov / 2)); return { h: h * 1.15, w: h * camera.aspect * 1.15 }; };
+  function place(i, anywhere) {
+    const hz = headZ(), front = i < nF, z = front ? R(hz + 8, Math.min(-20, hz + 32)) : R(hz - 115, hz - 12), S = spread(z);
+    zs[i] = z; pos[i * 3] = R(-S.w, S.w); pos[i * 3 + 1] = anywhere ? R(-S.h, S.h) : S.h + R(0, S.h * .3); pos[i * 3 + 2] = z;
+    size[i] = front ? R(.45, .95) : R(.9, 2.0); phase[i] = Math.random() * 6.28; speed[i] = (front ? R(9, 16) : R(14, 30));
+  }
+  for (let i = 0; i < n; i++) place(i, true);
+  geo.attributes.aSize.needsUpdate = true;
+  const st = { on: false, level: 0, since: 0 };
+  function update(dt, t) {
+    st.level += ((st.on ? 1 : 0) - st.level) * (1 - Math.exp(-dt * (st.on ? .45 : .7)));   // builds up gently, tapers off gently
+    if (st.on && CONFIG.snowMaxSeconds > 0 && (st.since += dt) > CONFIG.snowMaxSeconds) st.on = false;
+    pts.visible = st.level > .01 && n > 0; if (!pts.visible) return;
+    camera.updateMatrixWorld(); pts.matrix.copy(camera.matrixWorld); pts.matrixWorldNeedsUpdate = true;
+    const H = renderer.domElement.height || 1080; mat.uniforms.uScale.value = H / (2 * Math.tan(T.MathUtils.degToRad(camera.fov / 2))); mat.uniforms.uLevel.value = st.level;
+    for (let i = 0; i < n; i++) {
+      const S = spread(zs[i]);
+      pos[i * 3 + 1] -= speed[i] * dt;
+      pos[i * 3] += (Math.sin(t * .7 + phase[i]) * 6 + Math.sin(t * .23 + phase[i] * 2) * 3) * dt;      // drifting, swaying flakes
+      if (pos[i * 3 + 1] < -S.h || Math.abs(pos[i * 3]) > S.w * 1.1) place(i, false);
+    }
+    // the closer flakes appear first as it starts, so it builds up naturally
+    geo.setDrawRange(0, n); geo.attributes.position.needsUpdate = true;
+  }
+  const toggle = () => { st.on = !st.on; st.since = 0; };
+  return { st, update, toggle, set on(v) { if (!!v !== st.on) { st.on = !!v; st.since = 0; } }, get on() { return st.on; } };
+})();
+// the gesture: an open hand raised above your head, fingers wiggling, for about a second
+const SNOWG = { top: null, fc: 0, energy: 0, held: 0, prev: null, last: -1e9 };
+function snowGesture(res, now) {
+  const hands = (res && res.landmarks) || []; let best = null;
+  for (const h of hands) {
+    const ext = [[8, 6], [12, 10], [16, 14], [20, 18]].filter(([t, p]) => Math.hypot(h[t].x - h[0].x, h[t].y - h[0].y) > Math.hypot(h[p].x - h[0].x, h[p].y - h[0].y) * 1.1).length;
+    const above = SNOWG.top !== null && h[0].y < SNOWG.top - .02;
+    if (ext >= 4 && above) best = h;
+  }
+  const dtS = SNOWG.prevT ? Math.min(.2, (now - SNOWG.prevT) / 1000) : .033; SNOWG.prevT = now;
+  if (!best) { SNOWG.held = 0; SNOWG.energy *= .8; SNOWG.prev = null; return; }
+  const scale = Math.hypot(best[9].x - best[0].x, best[9].y - best[0].y) || .05;
+  const tips = [4, 8, 12, 16, 20].map(i => ({ x: (best[i].x - best[0].x) / scale, y: (best[i].y - best[0].y) / scale }));
+  if (SNOWG.prev) { let m = 0; tips.forEach((p, i) => m += Math.hypot(p.x - SNOWG.prev[i].x, p.y - SNOWG.prev[i].y)); SNOWG.energy = SNOWG.energy * .8 + m / 5 * .2; }
+  SNOWG.prev = tips;
+  SNOWG.held = SNOWG.energy > .045 ? SNOWG.held + dtS : Math.max(0, SNOWG.held - dtS);
+  if (SNOWG.held > .8 && now - SNOWG.last > 2500) { SNOWG.last = now; SNOWG.held = 0; SNOW.toggle(); }
+}
+
+let wfxOK = true;
+/* =====================================================================
+   WINTER FX: snowball (pack → hold → throw → splat on the lens), string lights + frost
+   when the snow starts, and snow piling up on the hat and your shoulders.
+   Everything here is protected: if it ever fails, it switches itself off and the hat keeps running.
+   ===================================================================== */
+const WFX = (() => {
+  const ON = !IS_BACK, R = (a, b) => a + Math.random() * (b - a), cl = (v, a, b) => Math.max(a, Math.min(b, v));
+  const st = { headZ: -60, files: null, poseLm: null, poseLoading: false, fc: 0, hands: [], shoulders: null, shPrev: null, hatPile: 0, shPile: 0, headQPrev: null };
+  /* ---------- 2D layer on top of everything (front layer only): splat, lights, frost ---------- */
+  const fx = document.createElement('canvas'); fx.id = 'fx2d';
+  fx.style.cssText = 'position:absolute;pointer-events:none;display:block;'; document.body.appendChild(fx);
+  const g2 = fx.getContext('2d');
+  const penCv = document.getElementById('pen');
+  let syncKey = '';
+  function syncCanvas() {           // match the drawing layer to the pen layer (only does work when the size or place changes)
+    const s = penCv.style, key = penCv.width + 'x' + penCv.height + '|' + s.left + s.top + s.width + s.height;
+    if (key === syncKey) return; syncKey = key;
+    if (fx.width !== penCv.width || fx.height !== penCv.height) { fx.width = penCv.width; fx.height = penCv.height; buildFrost(); }
+    if (DEMO) { fx.style.inset = '0'; fx.style.width = '100%'; fx.style.height = '100%'; } else for (const k of ['left', 'top', 'width', 'height']) fx.style[k] = s[k]; }
+  let drewLast = false;
+  /* ---------- snow material (snowball, shoulder mounds) ---------- */
+  const snowMat = new T.MeshPhysicalMaterial({ map: FUR.map, normalMap: FUR.normal, normalScale: new T.Vector2(.8, .8), color: new T.Color(.95, .97, 1.0),
+    roughness: .9, sheen: .6, sheenColor: new T.Color('#DDEBFF'), envMapIntensity: .45 });
+  /* ---------- SNOWBALL ---------- */
+  const ball = new T.Mesh(fluff(new T.SphereGeometry(3.4, 32, 24), .28, 11), snowMat); ball.castShadow = true; ball.visible = false; scene.add(ball);
+  const sb = { state: 'idle', pack: 0, packEnergy: 0, prevRel: null, pos: v3(), holder: -1, lost: 0, heldT: 0, t: 0, from: v3(), to: v3(), dropV: v3(), spin: v3() };
+  const clumps = [];   // falling bits of snow (from packing, drops, and shaking snow off)
+  const clumpGeo = new T.BufferGeometry(), CMAX = 220; clumpGeo.setAttribute('position', new T.BufferAttribute(new Float32Array(CMAX * 3), 3).setUsage(T.DynamicDrawUsage));
+  const clumpPts = new T.Points(clumpGeo, new T.PointsMaterial({ color: '#F4F8FF', size: .9, sizeAttenuation: true, transparent: true, opacity: .95, depthWrite: false }));
+  clumpPts.frustumCulled = false; scene.add(clumpPts);
+  function spawnClumps(at, n, spread, up = 10) { for (let k = 0; k < n && clumps.length < CMAX; k++) clumps.push({ p: at.clone().add(v3(R(-1, 1), R(-1, 1), R(-1, 1)).multiplyScalar(spread)), v: v3(R(-14, 14), R(0, up), R(-8, 8)), life: R(.8, 1.6), age: 0 }); }
+  // hands → 3D palms in front of your body
+  const palm3 = h => { const c = [0, 5, 9, 13, 17].reduce((a, i) => ({ x: a.x + h[i].x / 5, y: a.y + h[i].y / 5 }), { x: 0, y: 0 }); return { n: c, w: toCam(c, st.headZ + 14), s: Math.hypot(h[9].x - h[0].x, h[9].y - h[0].y) }; };
+  function onHands(res, now) {
+    if (!CONFIG.snowball) return;
+    const prev = st.hands; st.hands = ((res && res.landmarks) || []).map(palm3); st.handsT = now;
+    st.hands.forEach((h, i) => { const p = prev[i]; h.v = p ? Math.hypot(h.n.x - p.n.x, h.n.y - p.n.y) / Math.max(.016, (now - (st.prevT || now)) / 1000) : 0; });
+    st.prevT = now;
+    if (sb.state === 'idle' || sb.state === 'packing') {
+      // packing: both hands close together, rolling around each other
+      if (st.hands.length === 2) { const [a, b] = st.hands, d = Math.hypot(a.n.x - b.n.x, a.n.y - b.n.y), sc = (a.s + b.s) / 2, rel = { x: (a.n.x - b.n.x) / sc, y: (a.n.y - b.n.y) / sc };
+        if (d < sc * 1.9) { if (sb.prevRel) sb.packEnergy = sb.packEnergy * .75 + Math.hypot(rel.x - sb.prevRel.x, rel.y - sb.prevRel.y) * .25; sb.prevRel = rel;
+          if (sb.packEnergy > .06) { sb.state = 'packing'; sb.pack = Math.min(1, sb.pack + .07); sb.lastPack = performance.now(); } } else { sb.prevRel = null; sb.packEnergy *= .7; } }
+      else { sb.prevRel = null; sb.packEnergy *= .7; }
+    }
+  }
+  function updateBall(dt, t) {
+    const hands = st.hands, fresh = performance.now() - (st.handsT || 0) < 300;
+    if (sb.state === 'packing') {
+      if (sb.pack < 1 && performance.now() - (sb.lastPack || 0) > 300) { sb.pack -= dt * .25; if (sb.pack <= 0) { sb.state = 'idle'; sb.pack = 0; } }   // loosens only if you stop packing
+      if (fresh && hands.length === 2) sb.pos.lerp(hands[0].w.clone().lerp(hands[1].w, .5), .5);
+      if (sb.pack >= 1) { sb.state = 'held'; sb.heldT = 0; spawnClumps(sb.pos, 14, 2, 6); }
+    } else if (sb.state === 'held') {
+      sb.heldT += dt;
+      if (fresh && hands.length) {
+        sb.lost = 0;
+        const tgt = hands.length === 2 && hands[0].w.distanceTo(hands[1].w) < 26 ? hands[0].w.clone().lerp(hands[1].w, .5) : hands.reduce((a, b) => a.w.distanceTo(sb.pos) < b.w.distanceTo(sb.pos) ? a : b).w;
+        sb.pos.lerp(tgt, .45);
+        // throw: a fast hand motion after holding it for a moment
+        const fast = hands.reduce((m, h) => Math.max(m, h.v || 0), 0);
+        sb.fastN = fast > 1.3 ? (sb.fastN || 0) + 1 : 0;      // a real throw shows up as two or more fast readings in a row
+        if (sb.heldT > .5 && sb.fastN >= 2) { sb.fastN = 0; sb.state = 'thrown'; sb.t = 0; sb.from.copy(sb.pos);
+          const sp = sb.pos.clone().project(camera); const tx = cl(sp.x * .6, -.7, .7), ty = cl(sp.y * .6 + .15, -.6, .6);
+          sb.to.set(tx, ty, .5).unproject(camera); const dir = sb.to.clone().sub(camera.position).normalize(); sb.to.copy(camera.position).addScaledVector(dir, 9); sb.hit = { x: (tx + 1) / 2, y: (1 - ty) / 2 }; }
+      } else if ((sb.lost += dt) > 1.5) { sb.state = 'drop'; sb.dropV.set(0, 0, 0); }
+    } else if (sb.state === 'thrown') {
+      sb.t += dt / .3; const e = Math.min(1, sb.t), arc = Math.sin(e * Math.PI) * 6;
+      sb.pos.copy(sb.from).lerp(sb.to, e * e * (3 - 2 * e)).add(v3(0, arc, 0)); ball.rotation.x += dt * 14;
+      if (sb.t >= 1) { sb.state = 'idle'; sb.pack = 0; SPLAT.hit(sb.hit.x, sb.hit.y); }
+    } else if (sb.state === 'drop') {
+      sb.dropV.y -= 600 * dt; sb.pos.addScaledVector(sb.dropV, dt);
+      if (sb.dropV.y < -160) { spawnClumps(sb.pos, 28, 2.5, 20); sb.state = 'idle'; sb.pack = 0; }
+    }
+    ball.visible = sb.state !== 'idle' && !(sb.state === 'packing' && sb.pack < .12);
+    if (ball.visible) { ball.position.copy(sb.pos); ball.scale.setScalar(sb.state === 'packing' ? .25 + .75 * sb.pack : 1);
+      if (sb.state === 'packing') { ball.rotation.y += dt * 4; ball.rotation.z += dt * 2.5; if (Math.random() < dt * 8) spawnClumps(sb.pos, 1, 2, 4); } }
+  }
+  function updateClumps(dt) {
+    const P = clumpGeo.attributes.position.array; let n = 0;
+    for (let i = clumps.length - 1; i >= 0; i--) { const c = clumps[i]; c.age += dt; if (c.age > c.life) { clumps.splice(i, 1); continue; } c.v.y -= 500 * dt; c.v.multiplyScalar(Math.exp(-.8 * dt)); c.p.addScaledVector(c.v, dt); }
+    for (const c of clumps) { P[n * 3] = c.p.x; P[n * 3 + 1] = c.p.y; P[n * 3 + 2] = c.p.z; n++; }
+    clumpGeo.setDrawRange(0, n); clumpGeo.attributes.position.needsUpdate = true; clumpPts.visible = n > 0;
+  }
+  /* ---------- SPLAT on the lens: flash, jolt, chunks, slump + slide, dripping beads with wet streaks ---------- */
+  const SPLAT = (() => {
+    let S = null;
+    function makeBlob(r) {        // a packed-snow splat: irregular chunky outline, grainy texture, soft blue shading
+      const sz = Math.ceil(r * 2.6), cv = document.createElement('canvas'); cv.width = cv.height = sz; const c = cv.getContext('2d'), cx = sz / 2;
+      const pts = []; const K = 48; let ph = Math.random() * 6;
+      for (let k = 0; k < K; k++) { const a = k / K * Math.PI * 2, rr = r * (1 + .18 * Math.sin(a * 3 + ph) + .12 * Math.sin(a * 7 + ph * 2) + R(-.12, .12) + (Math.random() < .15 ? R(.15, .45) : 0)); pts.push([cx + Math.cos(a) * rr, cx + Math.sin(a) * rr * .92]); }
+      c.beginPath(); pts.forEach((p, i) => { const q = pts[(i + 1) % K]; const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2; i ? c.quadraticCurveTo(p[0], p[1], mx, my) : c.moveTo(mx, my); }); c.closePath();
+      const g = c.createRadialGradient(cx - r * .25, cx - r * .3, r * .1, cx, cx, r * 1.25); g.addColorStop(0, '#FFFFFF'); g.addColorStop(.6, '#EEF4FF'); g.addColorStop(1, '#C9D8F0');
+      c.fillStyle = g; c.fill(); c.save(); c.clip();
+      for (let k = 0; k < r * 9; k++) { const x = R(0, sz), y = R(0, sz), s = R(.6, 2.6); c.fillStyle = Math.random() < .5 ? 'rgba(170,190,225,.35)' : 'rgba(255,255,255,.75)'; c.beginPath(); c.arc(x, y, s, 0, 7); c.fill(); }   // packed-snow grain
+      c.restore();
+      for (let k = 0; k < 26; k++) { const a = R(0, 6.28), d = r * R(1.05, 1.45), s = R(2, r * .12); c.fillStyle = '#F4F8FF'; c.beginPath(); c.arc(cx + Math.cos(a) * d, cx + Math.sin(a) * d * .92, s, 0, 7); c.fill(); }   // stuck crumbs around the edge
+      return cv;
+    }
+    function hit(nx, ny) {
+      const W = fx.width, H = fx.height, r = H * R(.12, .16);
+      S = { x: nx * W, y: ny * H, r, blob: makeBlob(r), t: 0, slide: 0, slideV: 0, chunks: [], drips: [], streaks: [] };
+      for (let k = 0; k < 22; k++) { const a = R(0, 6.28), sp = R(.6, 2.2) * r; S.chunks.push({ x: S.x, y: S.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - r * .6, s: R(.04, .1) * r, rot: R(0, 6), vr: R(-8, 8), life: R(.7, 1.3) }); }
+      for (let k = 0; k < 7; k++) S.drips.push({ ox: R(-.7, .7) * r, y: 0, v: 0, wait: R(.8, 2.6), s: R(.035, .06) * r, go: 0, life: 0 });
+    }
+    function draw(dt, t) {
+      if (!S) return; S.t += dt; const W = fx.width, H = fx.height, g = g2;
+      const fade = S.t < 3.2 ? 1 : Math.max(0, 1 - (S.t - 3.2) / 2.2);
+      if (fade <= 0 && !S.chunks.length) { S = null; return; }
+      // impact: flash + a decaying jolt
+      if (S.t < .18) { const f = 1 - S.t / .18, rg = g.createRadialGradient(S.x, S.y, 0, S.x, S.y, S.r * 3.5); rg.addColorStop(0, `rgba(255,255,255,${.65 * f})`); rg.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = rg; g.fillRect(0, 0, W, H); }
+      const j = S.t < .45 ? (1 - S.t / .45) * S.r * .08 : 0, jx = Math.sin(S.t * 60) * j, jy = Math.cos(S.t * 47) * j;
+      // the splat slumps and starts sliding down the lens after a moment
+      if (S.t > .7) { S.slideV += H * .03 * dt; S.slide += S.slideV * dt; }
+      const slump = 1 + Math.min(.25, Math.max(0, S.t - .7) * .08);
+      // wet streaks left behind by the drips
+      for (const d of S.drips) if (d.go) { g.strokeStyle = `rgba(220,235,255,${.18 * fade})`; g.lineWidth = d.s * 1.1; g.lineCap = 'round'; g.beginPath(); g.moveTo(S.x + d.ox, S.y + S.r * .6 + S.slide); g.lineTo(S.x + d.ox, S.y + S.r * .6 + S.slide + d.y); g.stroke();
+        g.strokeStyle = `rgba(40,60,90,${.08 * fade})`; g.lineWidth = d.s * .3; g.beginPath(); g.moveTo(S.x + d.ox + d.s * .55, S.y + S.r * .6 + S.slide); g.lineTo(S.x + d.ox + d.s * .55, S.y + S.r * .6 + S.slide + d.y); g.stroke(); }
+      // the blob itself
+      g.save(); g.globalAlpha = fade; g.translate(S.x + jx, S.y + jy + S.slide); g.scale(1 + (slump - 1) * .3, slump); const bw = S.blob.width; g.drawImage(S.blob, -bw / 2, -bw / 2); g.restore();
+      // dripping water beads: stop-and-go trickles
+      for (const d of S.drips) { if (S.t < d.wait) continue; d.go = 1; d.life += dt;
+        const pulse = Math.sin(d.life * 2.3 + d.ox) > .2 ? 1 : .15; d.v = d.v * .9 + H * .05 * pulse * dt; d.y += d.v;
+        const bx = S.x + d.ox, by = S.y + S.r * .6 + S.slide + d.y, bead = g.createRadialGradient(bx - d.s * .3, by - d.s * .4, d.s * .1, bx, by, d.s * 1.2);
+        bead.addColorStop(0, `rgba(255,255,255,${.9 * fade})`); bead.addColorStop(.35, `rgba(200,225,255,${.45 * fade})`); bead.addColorStop(1, `rgba(60,90,140,${.15 * fade})`);
+        g.fillStyle = bead; g.beginPath(); g.ellipse(bx, by, d.s, d.s * 1.25, 0, 0, 7); g.fill(); }
+      // chunks that burst off and fall
+      for (let i = S.chunks.length - 1; i >= 0; i--) { const c = S.chunks[i]; c.life -= dt; if (c.life <= 0) { S.chunks.splice(i, 1); continue; }
+        c.vy += H * 1.6 * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.rot += c.vr * dt;
+        g.save(); g.translate(c.x, c.y); g.rotate(c.rot); g.globalAlpha = Math.min(1, c.life * 2); g.fillStyle = '#F2F6FF'; g.beginPath(); g.moveTo(-c.s, -c.s * .6); g.lineTo(c.s * .8, -c.s); g.lineTo(c.s, c.s * .5); g.lineTo(-c.s * .4, c.s); g.closePath(); g.fill(); g.restore(); }
+    }
+    return { hit, draw, get active() { return !!S; } };
+  })();
+  /* ---------- STRING LIGHTS along the top: drop in, light up bulb by bulb, twinkle ---------- */
+  const BULB = ['#E8212B', '#1FA34A', '#FFC21A', '#1E6FE0', '#FF7A1A', '#F4F4F4'];
+  let lightsK = 0; const bulbs = [];
+  function drawLights(dt, t) {
+    lightsK += ((SNOW.on && CONFIG.lights ? 1 : 0) - lightsK) * (1 - Math.exp(-dt * (SNOW.on ? .7 : 1.4)));
+    if (lightsK < .01) return;
+    const W = fx.width, H = fx.height, g = g2, drop = (1 - Math.min(1, lightsK * 1.6)) * H * .12;
+    const strands = [[-.02 * W, .025 * H, .52 * W, .02 * H, .11 * H], [.48 * W, .02 * H, 1.02 * W, .025 * H, .1 * H]];
+    let idx = 0;
+    for (const [x0, y0, x1, y1, sag] of strands) {
+      const P = u => ({ x: x0 + (x1 - x0) * u, y: y0 + (y1 - y0) * u + sag * 4 * u * (1 - u) - drop });
+      g.strokeStyle = '#14311F'; g.lineWidth = Math.max(1.5, H * .003); g.beginPath(); for (let k = 0; k <= 40; k++) { const p = P(k / 40); k ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y); } g.stroke();
+      const n = Math.round((x1 - x0) / (H * .055));
+      for (let k = 1; k < n; k++, idx++) {
+        const u = k / n, p = P(u), q = P(Math.min(1, u + .01)), ang = Math.atan2(q.y - p.y, q.x - p.x) + Math.PI / 2 + Math.sin(k * 1.7) * .25;
+        if (!bulbs[idx]) bulbs[idx] = { ph: R(0, 6.28), rate: R(1.5, 3.5), c: BULB[idx % BULB.length] };
+        const b = bulbs[idx], lit = lightsK * (n * 2) > idx * .9 ? 1 : 0;     // they come on one by one
+        const tw = lit ? .72 + .28 * Math.sin(t * b.rate + b.ph) + (Math.sin(t * 7.3 + b.ph * 3) > .97 ? .3 : 0) : 0;
+        const bl = H * .022, bx = p.x + Math.cos(ang) * bl * .55, by = p.y + Math.sin(ang) * bl * .55;
+        if (tw > 0) { g.save(); g.globalCompositeOperation = 'lighter'; const halo = g.createRadialGradient(bx, by, 0, bx, by, bl * 2.4); halo.addColorStop(0, b.c + 'AA'); halo.addColorStop(1, b.c + '00'); g.globalAlpha = .55 * tw; g.fillStyle = halo; g.beginPath(); g.arc(bx, by, bl * 2.4, 0, 7); g.fill(); g.restore(); }
+        g.save(); g.translate(p.x, p.y); g.rotate(ang - Math.PI / 2);
+        g.fillStyle = '#20402C'; g.fillRect(-bl * .22, -bl * .05, bl * .44, bl * .3);                    // socket
+        const bg = g.createLinearGradient(-bl * .3, 0, bl * .3, 0); bg.addColorStop(0, tw ? '#FFFFFF' : '#888888'); bg.addColorStop(.35, b.c); bg.addColorStop(1, '#000000');
+        g.globalAlpha = tw ? Math.min(1, .55 + tw * .5) : .55; g.fillStyle = bg; g.beginPath(); g.ellipse(0, bl * .75, bl * .3, bl * .52, 0, 0, 7); g.fill();   // C9 bulb
+        g.globalAlpha = .6; g.fillStyle = '#FFFFFF'; g.beginPath(); g.ellipse(-bl * .1, bl * .6, bl * .06, bl * .2, 0, 0, 7); g.fill(); g.restore();
+      }
+    }
+  }
+  /* ---------- FROST creeping in from the corners and edges while it snows ---------- */
+  let frostCv = null, frostK = 0; const maskCv = document.createElement('canvas'), mg = maskCv.getContext('2d');
+  function buildFrost() {
+    const W = fx.width, H = fx.height; if (!W || !H) return;
+    frostCv = document.createElement('canvas'); frostCv.width = W; frostCv.height = H; const c = frostCv.getContext('2d');
+    // icy fog hugging the edges
+    for (const [x, y] of [[0, 0], [W, 0], [0, H], [W, H]]) { const g = c.createRadialGradient(x, y, 0, x, y, H * .55); g.addColorStop(0, 'rgba(225,238,255,.55)'); g.addColorStop(1, 'rgba(225,238,255,0)'); c.fillStyle = g; c.fillRect(0, 0, W, H); }
+    // branching ice crystals growing inward from the corners and edges
+    const branch = (x, y, a, len, w, depth) => { if (depth > 5 || len < 3) return; const x2 = x + Math.cos(a) * len, y2 = y + Math.sin(a) * len;
+      c.strokeStyle = `rgba(245,250,255,${.55 - depth * .07})`; c.lineWidth = w; c.beginPath(); c.moveTo(x, y); c.lineTo(x2, y2); c.stroke();
+      const k = 2 + (Math.random() < .5 ? 1 : 0); for (let i = 0; i < k; i++) { const f = R(.3, .9); branch(x + (x2 - x) * f, y + (y2 - y) * f, a + (i % 2 ? 1 : -1) * R(.45, 1.0), len * R(.35, .6), w * .65, depth + 1); }
+      branch(x2, y2, a + R(-.25, .25), len * R(.55, .8), w * .8, depth + 1); };
+    const seeds = 70;
+    for (let k = 0; k < seeds; k++) { const edge = k % 4, u = Math.random(); let x, y, a;
+      if (edge === 0) { x = u * W; y = 0; a = Math.PI / 2; } else if (edge === 1) { x = u * W; y = H; a = -Math.PI / 2; } else if (edge === 2) { x = 0; y = u * H; a = 0; } else { x = W; y = u * H; a = Math.PI; }
+      const corner = Math.min(Math.hypot(x, y), Math.hypot(W - x, y), Math.hypot(x, H - y), Math.hypot(W - x, H - y)) / H;
+      branch(x, y, a + R(-.6, .6), H * R(.05, .14) * (1.4 - Math.min(1, corner)), Math.max(1, H * .0025), 0); }
+    maskCv.width = W; maskCv.height = H;
+  }
+  function drawFrost(dt) {
+    frostK += ((SNOW.on && CONFIG.frost ? 1 : 0) - frostK) * (1 - Math.exp(-dt * (SNOW.on ? .08 : .35)));   // creeps in slowly, melts faster
+    if (frostK < .01 || !frostCv) return;
+    const W = fx.width, H = fx.height, r = H * (.12 + frostK * .55);
+    mg.globalCompositeOperation = 'source-over'; mg.clearRect(0, 0, W, H); mg.drawImage(frostCv, 0, 0);
+    mg.globalCompositeOperation = 'destination-in';
+    const tmp = maskTmp(W, H, r); mg.drawImage(tmp, 0, 0);
+    g2.save(); g2.globalAlpha = Math.min(1, frostK * 1.2); g2.drawImage(maskCv, 0, 0); g2.restore();
+  }
+  const mt = document.createElement('canvas'), mtg = mt.getContext('2d');
+  function maskTmp(W, H, r) {          // soft corners + thin edges, growing with the frost
+    if (mt.width !== W || mt.height !== H) { mt.width = W; mt.height = H; }
+    mtg.clearRect(0, 0, W, H);
+    for (const [x, y] of [[0, 0], [W, 0], [0, H], [W, H]]) { const g = mtg.createRadialGradient(x, y, r * .35, x, y, r); g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)'); mtg.fillStyle = g; mtg.fillRect(0, 0, W, H); }
+    const e = r * .28;
+    for (const [x0, y0, x1, y1] of [[0, 0, 0, e], [0, H, 0, H - e], [0, 0, e, 0], [W, 0, W - e, 0]]) { const g = mtg.createLinearGradient(x0, y0, x1, y1); g.addColorStop(0, 'rgba(0,0,0,.85)'); g.addColorStop(1, 'rgba(0,0,0,0)'); mtg.fillStyle = g; mtg.fillRect(0, 0, W, H); }
+    return mt;
+  }
+  /* ---------- SNOW PILING on the hat (shader) and shoulders (mounds) ---------- */
+  const snowU = { value: 0 };
+  function snowShader(mat) {
+    const prev = mat.onBeforeCompile;
+    mat.onBeforeCompile = (sh, r) => { if (prev) prev(sh, r); sh.uniforms.uSnowPile = snowU;
+      sh.vertexShader = 'varying vec3 vWN; varying vec3 vWP;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vWN = normalize(mat3(modelMatrix) * objectNormal); vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = 'uniform float uSnowPile; varying vec3 vWN; varying vec3 vWP;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+        { float nz = sin(vWP.x * .55 + vWP.z * .41) * .5 + sin(vWP.x * 1.3 - vWP.z * 1.1 + vWP.y * .3) * .3 + sin(vWP.z * 2.3 + vWP.x * 1.9) * .2;   // soft clumps, not stripes
+          float up = vWN.y + nz * .12, sn = smoothstep(.74 - uSnowPile * .3, .84 - uSnowPile * .26, up) * smoothstep(.0, .15, uSnowPile);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.93, .96, 1.0), sn); }`); };
+    mat.customProgramCacheKey = () => 'snowpile'; mat.needsUpdate = true;
+  }
+  if (ON && CONFIG.snowPile) { snowShader(coneMat); }
+  const mound = side => { const g = fluff(new T.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), .22, side * 5 + 3); const m = new T.Mesh(g, snowMat); m.castShadow = true; m.visible = false; scene.add(m); return m; };
+  const mounds = [mound(1), mound(-1)];
+  async function ensurePose() {
+    if (st.poseLm || st.poseLoading || !st.files || DEMO) return; st.poseLoading = true;
+    try { const { PoseLandmarker } = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+      const po = d => ({ baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task', delegate: d }, runningMode: 'VIDEO', numPoses: 1 });
+      try { st.poseLm = await PoseLandmarker.createFromOptions(st.files, po('GPU')); } catch (e) { st.poseLm = await PoseLandmarker.createFromOptions(st.files, po('CPU')); } }
+    catch (e) { console.warn('[winter] shoulder tracker unavailable', e); }
+  }
+  function track(now) {         // called from tracking: shoulders every 4th frame, only once it is snowing
+    if (!CONFIG.shoulderPile || !ON) return;
+    if (SNOW.on) ensurePose();
+    if (!st.poseLm || (++st.fc % 4)) return;
+    try { const r = st.poseLm.detectForVideo(video, now), L = r.landmarks && r.landmarks[0];
+      if (L && L[11].visibility > .5 && L[12].visibility > .5) { const a = toCam(L[11], st.headZ - 2), b = toCam(L[12], st.headZ - 2);
+        st.shoulders = st.shoulders ? [st.shoulders[0].lerp(a, .4), st.shoulders[1].lerp(b, .4)] : [a, b]; st.shT = now; } } catch (e) {}
+  }
+  function updatePiles(dt, t) {
+    const snowing = SNOW.st.level > .5;
+    // the hat: builds up over about a minute; a quick head shake knocks it off
+    if (CONFIG.snowPile) {
+      if (snowing) st.hatPile = Math.min(1, st.hatPile + dt / 55); else st.hatPile = Math.max(0, st.hatPile - dt / 25);
+      if (st.headQPrev) { const ang = 2 * Math.acos(Math.min(1, Math.abs(st.headQPrev.dot(headQuat)))) / Math.max(dt, .001);
+        if (ang > 3.2 && st.hatPile > .15) { spawnClumps(anchor.clone().add(v3(0, 10 * autoScale, 0)), Math.round(30 * st.hatPile), 7, 18); st.hatPile *= .25; } }
+      st.headQPrev = headQuat.clone(); snowU.value = st.hatPile * (hatOn ? appear : 0);
+    }
+    // shoulders: mounds grow; a shrug shakes them off
+    if (CONFIG.shoulderPile) {
+      let sh = null;
+      if (DEMO && torso) { torso.updateMatrixWorld(true); sh = [torso.localToWorld(v3(11.5, -15.4, 0)), torso.localToWorld(v3(-11.5, -15.4, 0))]; }
+      else if (st.shoulders && performance.now() - (st.shT || 0) < 1500) sh = st.shoulders.map(p => p.clone().add(v3(0, 3.5 * autoScale, 0)));
+      if (snowing && sh) st.shPile = Math.min(1, st.shPile + dt / 70); else if (!snowing) st.shPile = Math.max(0, st.shPile - dt / 30);
+      if (sh && st.shPrev) { const vy = Math.max(Math.abs(sh[0].y - st.shPrev[0].y), Math.abs(sh[1].y - st.shPrev[1].y)) / Math.max(dt, .001);
+        if (vy > 55 && st.shPile > .15) { sh.forEach(p => spawnClumps(p, Math.round(18 * st.shPile), 4, 14)); st.shPile *= .2; } }
+      st.shPrev = sh ? sh.map(p => p.clone()) : null;
+      mounds.forEach((m, i) => { m.visible = !!sh && st.shPile > .02;
+        if (m.visible) { const p = sh[i], other = sh[1 - i], along = other.clone().sub(p).normalize(); m.position.copy(p).addScaledVector(along, 1.5);
+          m.quaternion.setFromUnitVectors(v3(1, 0, 0), along.setY(0).normalize()); const k = st.shPile; m.scale.set(5.5 * k + 1.2, 4.6 * k + .6, 4.8 * k + 1.2).multiplyScalar(autoScale); m.position.y -= .8 * autoScale; } });
+    }
+  }
+  /* ---------- per frame ---------- */
+  function update(dt, t) {
+    if (!ON) { fx.style.display = 'none'; return; }
+    if (CONFIG.snowball) updateBall(dt, t);
+    updateClumps(dt); updatePiles(dt, t);
+    // the 2D layer only does work while something is on it (a splat, the lights, or frost)
+    const busy = SPLAT.active || lightsK > .01 || frostK > .01 || SNOW.on;
+    if (busy || drewLast) { syncCanvas(); g2.clearRect(0, 0, fx.width, fx.height); drawFrost(dt); drawLights(dt, t); SPLAT.draw(dt, t); }
+    drewLast = busy;
+  }
+  // demo helpers
+  const demoPack = () => { sb.state = 'packing'; sb.pack = .15; sb.pos.copy(headPos).add(v3(6, -24, 16)); st.hands = []; const tick = setInterval(() => { sb.pack = Math.min(1, sb.pack + .06); if (sb.pack >= 1) { clearInterval(tick); sb.state = 'held'; sb.heldT = 1; spawnClumps(sb.pos, 14, 2, 6); } }, 60); };
+  const demoThrow = () => { if (sb.state !== 'held') return; sb.state = 'thrown'; sb.t = 0; sb.from.copy(sb.pos); const tx = .1, ty = .1; sb.to.set(tx, ty, .5).unproject(camera); const dir = sb.to.clone().sub(camera.position).normalize(); sb.to.copy(camera.position).addScaledVector(dir, 9); sb.hit = { x: (tx + 1) / 2, y: (1 - ty) / 2 }; };
+  return { st, onHands, track, update, demoPack, demoThrow, set files(f) { st.files = f; }, set headZ(z) { st.headZ = z; } };
+})();
+
+/* =====================================================================
+   LAYOUT + LOOP
+   ===================================================================== */
+function layout() {
+  if (DEMO) {
+    const r = canvas.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); camera.aspect = r.width / r.height;
+    penResize(Math.round(r.width * Math.min(2, devicePixelRatio || 1)), Math.round(r.height * Math.min(2, devicePixelRatio || 1)));
+    const tanH = Math.tan(T.MathUtils.degToRad(camera.fov / 2));
+    demo.camDist = Math.max(42 / tanH, 26 / (tanH * camera.aspect)); camera.updateProjectionMatrix();
+  } else {
+    const R = CONFIG.camRect, sx = innerWidth / 1920, sy = innerHeight / 1080;
+    Object.assign(canvas.style, { left: R.x * sx + 'px', top: R.y * sy + 'px', width: R.w * sx + 'px', height: R.h * sy + 'px', transform: CONFIG.mirror ? 'scaleX(-1)' : 'none' });
+    Object.assign(penCv.style, { left: canvas.style.left, top: canvas.style.top, width: canvas.style.width, height: canvas.style.height, transform: canvas.style.transform });
+    penResize(Math.round(R.w), Math.round(R.h));
+    renderer.setSize(R.w * sx, R.h * sy, false); camera.aspect = R.w / R.h; camera.position.set(0, 0, 0); camera.lookAt(0, 0, -1); camera.updateProjectionMatrix();
+  }
+}
+addEventListener('resize', layout); layout();
+function placeLights() {
+  const c = poseOk ? headPos.clone().add(v3(0, 10, 0)) : v3();
+  const view = DEMO ? camera.position.clone().sub(c).setY(0).normalize() : v3(0, 0, 1), right = v3().crossVectors(v3(0, 1, 0), view).normalize();
+  key.position.copy(c).addScaledVector(view, 55).addScaledVector(right, -60).add(v3(0, 75, 0)); key.target.position.copy(c);
+  fill.position.copy(c).addScaledVector(view, 40).addScaledVector(right, 70); fill.target.position.copy(c);
+  rimA.position.copy(c).addScaledVector(view, -70).addScaledVector(right, 45).add(v3(0, 40, 0)); rimA.target.position.copy(c);
+  rimB.position.copy(c).addScaledVector(view, -70).addScaledVector(right, -50).add(v3(0, 30, 0)); rimB.target.position.copy(c);
+}
+let last = performance.now(), acc = 0; const STEP = 1 / 240;
+function frame(now) {
+  requestAnimationFrame(frame);                      // always keep the loop alive, even if something below fails
+  const dt = Math.max(0, Math.min(.05, (now - last) / 1000)); last = Math.max(last, now);
+  const t = now / 1000;
+  if (IS_BACK && follow && now - lastMsg < 600) {
+    const F = follow;
+    anchor.fromArray(F.a); headQuat.fromArray(F.hq); hatQuat.fromArray(F.q); autoScale = F.s; appear = F.ap; SNOW.on = !!F.sn;
+    if (pts.length !== N) pts = Array.from({ length: N }, () => v3());
+    for (let i = 0; i < N; i++) pts[i].fromArray(F.p, i * 3);
+    headPos.fromArray(F.hp); poseOk = true;
+    hatRoot.visible = appear > .01; hatRoot.position.copy(anchor); hatRoot.scale.setScalar(Math.max(.001, appear));
+    if (F.ca && F.c) { camera.aspect = F.c; camera.updateProjectionMatrix(); }
+    if (F.bs && F.bs !== CONFIG.brimSize) { CONFIG.brimSize = F.bs; buildBrim(); }
+    updateMeshes(t); points.visible = false;
+    placeLights(); renderer.render(scene, camera);
+    return;
+  }
+  if (DEMO) {
+    const ang = T.MathUtils.degToRad(demo.view);
+    camera.position.set(Math.sin(ang) * demo.camDist, 13, Math.cos(ang) * demo.camDist); camera.lookAt(0, 5, 0);
+    plane.normal.set(Math.sin(ang), 0, Math.cos(ang)); demoPose(dt, t, now);
+  } else { try { trackPose(now); } catch (e) { if (!frame.warned) { frame.warned = true; console.warn('[hat] tracking hiccup (ignored):', e); } } }
+  const want = hatOn && poseOk && now - lastSeen < 600;
+  if (want !== shown) {
+    shown = want; showT = 0;
+    if (pendingPoof || want) { if (poseOk) poof(); hideMode = 'poof'; } else hideMode = 'quiet';
+    pendingPoof = false;
+  } else if (pendingPoof && !want && !hatOn) pendingPoof = false;
+  showT += dt;
+  appear = Math.max(0, appearScale(showT, shown));
+  hatRoot.visible = poseOk && appear > .01;
+  if (poseOk) {
+    measureMotion(dt);
+    const tipBefore = charm.tipPrev ? charm.tipPrev.clone() : null;
+    acc = Math.min(acc + dt, .1); let steps = 0; while (acc >= STEP) { stepPhysics(STEP); acc -= STEP; steps++; }
+    buildSpine();
+    const tipNow = pts[N - 1].clone(), from = tipBefore || tipNow;
+    const tipVel = dt > 0 ? tipNow.clone().sub(from).divideScalar(dt) : v3();
+    for (let s = 1; s <= steps; s++) stepCharm(STEP, from.clone().lerp(tipNow, s / steps), tipVel);
+    charm.tipPrev = tipNow;
+    hatRoot.position.copy(anchor); hatRoot.scale.setScalar(Math.max(.001, appear));
+    updateMeshes(t);
+  }
+  try { SNOW.update(dt, t); } catch (e) {}
+  if (wfxOK) { try { WFX.update(dt, t); } catch (e) { wfxOK = false; console.warn('[winter] switched off after an error; the hat keeps running.', e); try { document.getElementById('fx2d').style.display = 'none'; } catch (_) {} } }
+  if (IS_BACK) { points.visible = false; puffs.forEach(p => p.sp.visible = false); } else { updateSparkles(dt, t); updatePuffs(dt); }
+  placeLights(); renderer.render(scene, camera); penRender(dt);
+  if (sync && !IS_BACK && !DEMO && poseOk) {
+    const flat = new Float32Array(N * 3); pts.forEach((p, i) => p.toArray(flat, i * 3));
+    try { sync.postMessage({ a: anchor.toArray(), hq: headQuat.toArray(), q: hatQuat.toArray(), hp: headPos.toArray(), s: autoScale, ap: appear, p: Array.from(flat), c: camera.aspect, ca: 1, bs: CONFIG.brimSize, sn: SNOW.on ? 1 : 0 }); } catch (e) {}
+  }
+}
+
+if (DEMO) {
+  const $ = id => document.getElementById(id);
+  $('bShake').onclick = () => { demo.action = 'shake'; demo.actionT = 0; demo.idle = 0; };
+  $('bNod').onclick = () => { demo.action = 'nod'; demo.actionT = 0; demo.idle = 0; };
+  $('bLook').onclick = () => { demo.action = 'look'; demo.actionT = 0; demo.idle = 0; };
+  $('bPoof').onclick = () => toggleHat();
+  $('bPack').onclick = () => WFX.demoPack();
+  $('bThrow').onclick = () => WFX.demoThrow();
+  $('bSnow').onclick = () => { SNOW.toggle(); $('bSnow').textContent = SNOW.on ? 'Stop snow' : 'Let it snow'; };
+  $('bMore').onclick = () => { const p = $('panel'); p.classList.toggle('open'); $('bMore').setAttribute('aria-expanded', p.classList.contains('open')); };
+  const bind = (id, fn) => $(id).addEventListener('input', e => fn(+e.target.value));
+  bind('sView', v => demo.view = v); bind('sFlop', v => CONFIG.floppiness = v); bind('sDroop', v => CONFIG.droop = v);
+  bind('sHeight', v => CONFIG.hatHeight = v); bind('sBrim', v => { CONFIG.brimSize = v; buildBrim(); }); bind('sWeight', v => CONFIG.weight = v);
+  const tog = (id, k) => $(id).onclick = () => { CONFIG[k] = !CONFIG[k]; $(id).classList.toggle('on', CONFIG[k]); };
+  tog('bCharm', 'charm'); tog('bSpark', 'sparkles');
+  $('bBrow').onclick = () => { stand.target = stand.target ? 0 : 1; $('bBrow').classList.toggle('on', !!stand.target); $('bBrow').textContent = stand.target ? 'Brows down' : 'Brows up'; };
+  document.querySelectorAll('.sw').forEach(b => b.onclick = () => { document.querySelectorAll('.sw').forEach(x => x.classList.remove('on')); b.classList.add('on'); setHatColor(b.dataset.c); });
+  $('loading').remove();
+} else if (IS_BACK) {
+  setTimeout(() => { if (performance.now() - lastMsg > 2500) { console.warn('[hat] no front layer heard; tracking on my own'); startTracking(); } else setStatus('Back layer: following the front layer'); }, 3000);
+} else startTracking();
+
+window.__hat = { demo, CONFIG, get ok() { return poseOk; }, feed: (res, now) => processFace(res, now), get anchor() { return anchor.toArray(); }, get scale() { return autoScale; } };
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
