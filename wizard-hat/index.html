@@ -14,8 +14,8 @@ const CONFIG = {
   mirror: false,                      // true if you flipped your camera horizontally in OBS
   camRect: { x: 0, y: 0, w: 1920, h: 1080 },   // where your camera sits on the 1920x1080 canvas
   smoothing: 0.45,                    // 0..0.9, higher = steadier but laggier
-  sitHeight: -0.5,                       // nudge the hat up (+) or down (-), in cm
-  sitDepth: -0.3,                        // nudge the hat back (-) or forward (+), in cm
+  sitHeight: 0,                       // nudge the hat up (+) or down (-), in cm
+  sitDepth: 0,                        // nudge the hat back (-) or forward (+), in cm
   fitSize: 1.0,                       // hat size (1 = normal)
   autoFit: false,                     // false = steady tracking (recommended). true = re-measure your face every frame (can be jumpy)
   hideBrimBehindHead: false,          // true = an invisible head shape hides the brim behind your head (can cut the hat if the fit is off)
@@ -24,10 +24,10 @@ const CONFIG = {
   hatColor: "#512EAB",                // Amethyst
   bandColor: "#56E2E1",               // Turquoise
   patchColors: ["#FFCE00", "#DF41CF", "#56E2E1", "#C1BFFF"],   // Amber, Fuchsia, Turquoise, Light Purple
-  hatScale: 0.8,
-  hatHeight: 1.3,
-  brimSize: 1.3,                      // width of the brim only (the crown stays the same): 0.7 = narrow, 1.5 = extra wide. In OBS you can also add &brim=1.3 to the URL
-  droop: 1.4,                         // how far the tip bends over (0 = straight up)
+  hatScale: 1.0,
+  hatHeight: 1.0,
+  brimSize: 1.0,                      // width of the brim only (the crown stays the same): 0.7 = narrow, 1.5 = extra wide. In OBS you can also add &brim=1.3 to the URL
+  droop: 1.0,                         // how far the tip bends over (0 = straight up)
   droopSide: -1,                      // -1 = tip falls to the hat's left, 1 = right
   charm: true,                        // little brass star hanging from the tip
   sparkles: true,                     // a few drifting sparkles
@@ -48,7 +48,7 @@ const CONFIG = {
 
   // ---- phoenix familiar (lives in the same 3D scene as the hat) ----
   phoenix: true,
-  phoenixStyle: "pixel",             // "pixel" = GACA pixel art (lives in the hat's 3D scene), "3d" = the built-in 3D bird
+  phoenixStyle: "cartoon",           // "cartoon" = smooth high-res pheasant phoenix in the crested-bird colors, "pixel" = GACA pixel phoenix, "3d" = the built-in 3D bird
   phoenixPixelSize: 3,                // screen pixels per art pixel at 1080p (bigger = chunkier, smaller = more detail)
   phoenixShoulder: "left",            // which of YOUR shoulders it perches on: "left" or "right"
   phoenixSize: 1.0,
@@ -1129,15 +1129,30 @@ function penRender(dt) {
    ===================================================================== */
 const PXB = (() => {
   // GACA ramps: [shadow, base, light]
-  const R = {
+  // high-res style: realistic pheasant body in the reference bird's colors
+  const HI_R = {
+    fu: ['#6E2076', '#C24AB6', '#F2AEEA'],   // magenta-purple breast, neck, flanks, tail coverts
+    am: ['#155F67', '#3FC7C9', '#A9F1EF'],   // turquoise tail (with dark bars)
+    or: ['#1B7480', '#4FD7D6', '#B9F4F3'],   // turquoise barred cape
+    tq: ['#8F8CD6', '#C1BFFF', '#EDECF6'],   // light purple mantle
+    pu: ['#18656E', '#38B9BD', '#8DE6E4'],   // turquoise wings
+    li: ['#BFF5F4', '#E2FBFB', '#FFFFFF'],   // pale feather tips
+    sk: ['#B8650A', '#FFA51F', '#FFD27A'],   // orange beak + legs
+    hd: ['#7A2480', '#C850BC', '#F5B8EE'],   // magenta head
+    bk: ['#43124F', '#7B2A84', '#B04AAA'],   // deep magenta back
+    fc: ['#E58BD8', '#E58BD8', '#E58BD8']    // soft face
+  };
+  const PIX_R = {
     fu: ['#A1239A', '#DF41CF', '#EFA0E7'],   // Fuchsia (breast, flanks, tail coverts)
     am: ['#C79600', '#FFCE00', '#FFE67F'],   // Amber (back, rump, crest, tail)
     or: ['#B86A00', '#FFA51F', '#FFD27A'],   // warm Amber (cape)
     tq: ['#2A9C9B', '#56E2E1', '#B3F2F1'],   // Turquoise (mantle)
     pu: ['#2C1670', '#512EAB', '#8E78D8'],   // Amethyst (wings)
     li: ['#8F8CD6', '#C1BFFF', '#EDECF6'],   // Light Purple / Mist (wing edges)
-    sk: ['#B5713F', '#E3A86E', '#F2CFA6']    // bare face / legs
+    sk: ['#B5713F', '#E3A86E', '#F2CFA6'],   // bare face / legs
+    hd: ['#C79600', '#FFCE00', '#FFE67F'], bk: ['#C79600', '#FFCE00', '#FFE67F'], fc: ['#E3A86E', '#E3A86E', '#E3A86E']
   };
+  let R = PIX_R;
   const INK = '#0D004D', EYE = '#F7F0BE';
   const PAL = [INK, EYE, '#FFFFFF', ...Object.values(R).flat()].map(h => { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; });
   const mix = (a, b, t) => a + (b - a) * t, cl = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -1164,7 +1179,7 @@ const PXB = (() => {
     const sgn = far ? -1 : 1, open = 1 - w.fold, ease = open * open * (3 - 2 * open);
     const phi = (w.elev || 0) * ease + mix(.1, 0, ease);                  // elevation around the body axis
     const u = [0, Math.sin(phi), Math.cos(phi) * sgn];                    // span direction (3D: x fwd, y up, z toward camera)
-    const back = [-1, 0, 0];
+    const back = (() => { const d = [-1, -.22 * (1 - ease), 0], l = Math.hypot(...d); return d.map(v => v / l); })();   // folded: lies along the flank, sloping down toward the tail
     const dirAt = beta => { const c = Math.cos(beta), s = Math.sin(beta); return [u[0] * c + back[0] * s, u[1] * c + back[1] * s, u[2] * c + back[2] * s]; };
     // bone sweep: folded wings point straight back along the body; the upstroke flexes elbow and wrist
     const b1 = mix(1.45, .12 - (w.sweep || 0) * .35, ease), b2 = mix(1.52, b1 + .2 + w.flex * .8, ease), b3 = mix(1.56, b2 + .3 + w.flex * 1.2, ease);
@@ -1192,42 +1207,98 @@ const PXB = (() => {
     }
     return { LE, TE, tips, ease, tip: { x: Tp[0], y: -Tp[1] } };
   }
-  function wing(c, B, w, far) {
-    const g = wingGeom(B, w, far), { LE, TE } = g, n = LE.length;
-    const rp = far ? [R.pu[0], R.pu[0], R.pu[1]] : R.pu, rl = far ? [R.li[0], R.li[0], R.li[1]] : R.li;
-    // silhouette: leading edge out to the tip, then back along a scalloped feather edge
-    const path = () => { c.beginPath(); c.moveTo(LE[0].x, LE[0].y);
-      for (let k = 1; k < n - 1; k++) c.quadraticCurveTo(LE[k].x, LE[k].y, (LE[k].x + LE[k + 1].x) / 2, (LE[k].y + LE[k + 1].y) / 2); c.lineTo(LE[n - 1].x, LE[n - 1].y);
-      for (let k = n - 1; k > 0; k--) { const a = TE[k], b = TE[k - 1], mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, ox = (mx - LE[k].x) * .06, oy = (my - LE[k].y) * .06;
-        c.quadraticCurveTo(a.x + ox, a.y + oy, mx, my); }
-      c.lineTo(TE[0].x, TE[0].y); c.closePath(); };
-    let minY = 1e9, maxY = -1e9; LE.concat(TE).forEach(p => { minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); });
-    path(); c.fillStyle = lit(c, rp, 0, minY, 0, maxY); c.fill();
+  // a realistic feather from root a to tip b: curved shaft, narrow outer vane + wide inner vane,
+  // two-tone shading, fine barbs, a light fringe, and a soft shadow where it overlaps the feather below
+  function vane(c, ax, ay, bx, by, wd, o) {
+    const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L, nx = -uy * (o.side || 1), ny = ux * (o.side || 1);
+    const bend = (o.bend ?? .05) * L, mxs = ax + dx * .5 + nx * bend, mys = ay + dy * .5 + ny * bend;          // curved shaft
+    const outer = wd * (o.outer ?? .32), inner = wd * (1 - (o.outer ?? .32)), tipR = o.round ?? .5, nar = o.narrowTip ?? 0;
+    const path = (grow = 0) => {
+      const oi = outer + grow, ii = inner + grow, tx = bx + ux * grow, ty = by + uy * grow;
+      c.beginPath(); c.moveTo(ax + nx * oi * .5, ay + ny * oi * .5);
+      c.quadraticCurveTo(mxs + nx * oi, mys + ny * oi, tx - ux * L * (.12 + nar * .25) + nx * oi * (1 - nar) * .8, ty - uy * L * (.12 + nar * .25) + ny * oi * (1 - nar) * .8);
+      c.quadraticCurveTo(tx + nx * oi * tipR * .3, ty + ny * oi * tipR * .3, tx, ty);
+      c.quadraticCurveTo(tx - nx * ii * tipR * .6, ty - ny * ii * tipR * .6, tx - ux * L * (.15 + nar * .3) - nx * ii * (1 - nar * .6) * .85, ty - uy * L * (.15 + nar * .3) - ny * ii * (1 - nar * .6) * .85);
+      c.quadraticCurveTo(mxs - nx * ii, mys - ny * ii, ax - nx * ii * .5, ay - ny * ii * .5); c.closePath(); };
+    // soft overlap shadow under the feather
+    if (o.shadow !== false) { c.save(); c.translate((o.sx || 0), (o.sy || 0)); path(wd * .08); c.fillStyle = `rgba(15,4,25,${o.shA ?? .22})`; c.fill(); c.restore(); }
+    // body of the feather: base → main color → (darker) tip; inner vane a touch darker than the outer
+    path(); const g = c.createLinearGradient(ax, ay, bx, by);
+    g.addColorStop(0, o.base); g.addColorStop(.45, o.mid); g.addColorStop(.85, o.end || o.mid); g.addColorStop(1, o.tip || o.end || o.mid); c.fillStyle = g; c.fill();
     c.save(); path(); c.clip();
-    // light feather edges along the trailing edge
-    c.strokeStyle = rl[1]; c.lineWidth = Math.max(1, B * .035); c.beginPath(); TE.forEach((p, k) => k ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.stroke();
-    // covert band: a lighter strip that follows the leading edge
-    c.beginPath(); LE.forEach((p, k) => k ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y));
-    for (let k = n - 1; k >= 0; k--) { const p = LE[k], q = TE[k]; c.lineTo(p.x + (q.x - p.x) * .34, p.y + (q.y - p.y) * .34); }
-    c.closePath(); c.fillStyle = far ? R.pu[1] : rl[1]; c.globalAlpha = .55; c.fill(); c.globalAlpha = 1;
-    for (const f of [.12, .24]) for (let k = 1; k < n - 1; k++) { const p = LE[k], q = TE[k], x = p.x + (q.x - p.x) * f, y = p.y + (q.y - p.y) * f;
-      c.strokeStyle = far ? R.pu[0] : R.pu[0]; c.lineWidth = 1; c.beginPath(); c.arc(x, y, Math.max(1.2, B * .022), 0, Math.PI); c.stroke(); }
-    // feather lines: run from the covert band to the trailing edge, so they bend and stretch with the wing
-    c.strokeStyle = R.pu[0]; c.lineWidth = 1;
-    for (let k = 1; k < n - 1; k += 1) { const p = LE[k], q = TE[k]; c.beginPath(); c.moveTo(p.x + (q.x - p.x) * .36, p.y + (q.y - p.y) * .36); c.lineTo(q.x, q.y); c.stroke(); }
+    c.fillStyle = 'rgba(10,0,25,.16)'; c.beginPath(); c.moveTo(ax, ay); c.quadraticCurveTo(mxs, mys, bx, by); c.lineTo(bx - nx * wd * 2, by - ny * wd * 2); c.lineTo(ax - nx * wd * 2, ay - ny * wd * 2); c.closePath(); c.fill();   // inner vane shade
+    if (o.barbs) { c.strokeStyle = 'rgba(255,255,255,.07)'; c.lineWidth = Math.max(.6, wd * .03);
+      for (let k = 1; k < o.barbs; k++) { const f = k / o.barbs, px = ax + dx * f + nx * bend * 4 * f * (1 - f), py = ay + dy * f + ny * bend * 4 * f * (1 - f);
+        c.beginPath(); c.moveTo(px, py); c.lineTo(px - nx * inner + ux * inner * .7, py - ny * inner + uy * inner * .7); c.moveTo(px, py); c.lineTo(px + nx * outer + ux * outer * .8, py + ny * outer + uy * outer * .8); c.stroke(); } }
     c.restore();
-    // leading edge (the arm), thicker when spread
-    c.lineCap = 'round'; c.strokeStyle = far ? R.pu[0] : R.pu[1]; c.lineWidth = Math.max(1.5, B * .06);
-    c.beginPath(); c.moveTo(LE[0].x, LE[0].y); for (let k = 1; k < n * .62 - 1; k++) c.quadraticCurveTo(LE[k].x, LE[k].y, (LE[k].x + LE[k + 1].x) / 2, (LE[k].y + LE[k + 1].y) / 2); c.stroke();
+    // light fringe on the outer edge, and the shaft
+    if (o.fringe) { c.strokeStyle = o.fringe; c.lineWidth = Math.max(.7, wd * .05); c.beginPath(); c.moveTo(ax + nx * outer * .5, ay + ny * outer * .5); c.quadraticCurveTo(mxs + nx * outer, mys + ny * outer, bx, by); c.stroke(); }
+    if (o.shaft) { c.strokeStyle = o.shaft; c.lineWidth = Math.max(.6, wd * .035); c.beginPath(); c.moveTo(ax + ux * L * .03, ay + uy * L * .03); c.quadraticCurveTo(mxs, mys, bx - ux * L * .06, by - uy * L * .06); c.stroke(); }
+  }
+  function wing(c, B, w, far) { return wingFeathered(c, B, w, far); }
+  function wingFeathered(c, B, w, far) {
+    const g = wingGeom(B, w, far), { LE, TE } = g, n = LE.length, N = n - 1, open = g.ease, hi = P_HI(), fold = 1 - open;
+    const rgbOf = col => { if (col[0] === '#') { const v = parseInt(col.slice(1), 16); return [v >> 16 & 255, v >> 8 & 255, v & 255]; } const m = col.match(/[\d.]+/g).map(Number); return m.slice(0, 3); };
+    const mixCol = (a, b, t) => { t = Math.round(t * 50) / 50; const key = a + '|' + b + '|' + t; let r = MIXC.get(key);   // cached: most blends repeat every frame
+      if (r === undefined) { const A = rgbOf(a), Bc = rgbOf(b); r = `rgb(${A.map((v, i) => Math.round(v + (Bc[i] - v) * t)).join(',')})`; if (MIXC.size > 20000) MIXC.clear(); MIXC.set(key, r); } return r; };
+    // where each feather sits in the tucked panel decides its folded color: magenta at the shoulder → purple → teal tip
+    const tuckStops = hi ? ['#C24AB6', '#A23E9E', '#6E2A80', '#1F7F86', '#0E3E47'] : [R.fu[1], R.fu[0], R.pu[1], R.pu[0], R.pu[0]];
+    const tuckCol = (s, dk) => { const f = Math.max(0, Math.min(.999, s)) * 4, i = Math.floor(f); let c0 = mixCol(tuckStops[i], tuckStops[i + 1], f - i); return dk ? mixCol(c0, '#000000', dk) : c0; };
+    const settle = (pal, s) => fold < .01 ? pal : { ...pal, base: mixCol(pal.base, tuckCol(s, .05), fold), mid: mixCol(pal.mid, tuckCol(s + .04, 0), fold), end: mixCol(pal.end || pal.mid, tuckCol(s + .08, .1), fold), tip: mixCol(pal.tip || pal.end || pal.mid, tuckCol(s + .1, .2), fold),
+      fringe: fold > .6 ? null : pal.fringe, barbs: open > .45 ? pal.barbs : 0, shA: .22 * (.35 + .65 * open) };
+    const wide = k => k * (1 + fold * .55);   // folded feathers overlap more, so the stack closes up
+    const at = (s, f) => { const k = Math.min(N, Math.max(0, Math.round(s * N))), p = LE[k], q = TE[k]; return { x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f, k }; };
+    const shade = (hex, f) => { const v = parseInt(hex.slice(1), 16), r = v >> 16 & 255, gg = v >> 8 & 255, b = v & 255; return `rgb(${r * f | 0},${gg * f | 0},${b * f | 0})`; };
+    const fk = far ? .62 : 1;   // the far wing sits in shadow
+    // palette: deep-teal flight feathers darkening to the tips; coverts grade from body magenta to purple
+    const FL = hi ? { base: shade('#2B9EA3', fk), mid: shade('#1F8A91', fk), end: shade('#14606A', fk), tip: shade('#0B2F38', fk), fringe: `rgba(190,245,242,${far ? .2 : .45})`, shaft: `rgba(220,250,250,${far ? .15 : .35})` }
+                  : { base: shade(R.pu[2], fk), mid: shade(R.pu[1], fk), end: shade(R.pu[0], fk), tip: shade(R.pu[0], fk * .8), fringe: R.li[1], shaft: R.li[2] };
+    const GC = hi ? { base: shade('#6A2378', fk), mid: shade('#7E2E8C', fk), end: shade('#5A1E68', fk), fringe: `rgba(240,170,235,${far ? .15 : .35})` } : { base: shade(R.pu[1], fk), mid: shade(R.pu[1], fk), end: shade(R.pu[0], fk), fringe: R.li[1] };
+    const MC = hi ? { base: shade('#A03C9E', fk), mid: shade('#9A3698', fk), end: shade('#7A2A82', fk), fringe: `rgba(250,190,245,${far ? .15 : .3})` } : GC;
+    const LC = hi ? { base: shade('#C24AB6', fk), mid: shade('#B8459F', fk), end: shade('#A63E9E', fk) } : GC;
+    // shadows fall toward the trailing edge
+    const sdx = (TE[Math.round(N * .4)].x - LE[Math.round(N * .4)].x), sdy = (TE[Math.round(N * .4)].y - LE[Math.round(N * .4)].y), sl = Math.hypot(sdx, sdy) || 1;
+    const sh = (amt) => ({ sx: sdx / sl * B * amt, sy: sdy / sl * B * amt });
+    if (fold > .05) { c.save(); c.globalAlpha = Math.min(1, fold * 1.3); c.beginPath(); c.moveTo(LE[0].x, LE[0].y);
+      for (let k = 1; k < n; k++) c.lineTo(LE[k].x, LE[k].y); for (let k = N; k >= 0; k--) c.lineTo(LE[k].x + (TE[k].x - LE[k].x) * .95, LE[k].y + (TE[k].y - LE[k].y) * .95); c.closePath();
+      const ug = c.createLinearGradient(LE[0].x, LE[0].y, LE[N].x, LE[N].y); ['#00', '#40', '#80', '#c0', '#ff'].forEach((_, i) => ug.addColorStop(i / 4, tuckCol(i / 4, .15))); c.fillStyle = ug; c.fill(); c.restore(); }
+    // primaries (outer first so the inner ones overlap them): longest near the tip, the outermost shorter; tips narrow into slots
+    const PL = [1.0, 1.02, 1.04, 1.07, 1.1, 1.12, 1.13, 1.1, 1.0];
+    for (let i = 8; i >= 0; i--) { const s = .62 + i / 8 * .37, a = at(s, .1), b = at(s, PL[i]);
+      vane(c, a.x, a.y, b.x, b.y, wide(B * (.09 - i * .002)), settle({ ...FL, outer: .28, round: .25, narrowTip: open * (i > 4 ? .55 : .2), bend: .04, barbs: 9, ...sh(.012) }, .62 + i / 8 * .37)); }
+    // secondaries: even, broad, rounded tips with a tiny notch → a smooth, gently curved trailing edge
+    for (let i = 5; i >= 0; i--) { const s = .24 + i / 5 * .37, a = at(s, .12), b = at(s, 1.0 - Math.sin(i / 5 * Math.PI) * .04);
+      vane(c, a.x, a.y, b.x, b.y, wide(B * .13), settle({ ...FL, outer: .38, round: .9, bend: .03, barbs: 7, ...sh(.012) }, .24 + i / 5 * .37 + .15)); }
+    // tertials: long, soft, nearest the body
+    for (let i = 2; i >= 0; i--) { const s = .05 + i * .065, a = at(s, .1), b = at(s, 1.05 - i * .04);
+      vane(c, a.x, a.y, b.x, b.y, wide(B * .12), settle({ ...FL, base: GC.mid, mid: FL.base, outer: .4, round: 1, bend: .02, barbs: 6, ...sh(.012) }, .05 + i * .065 + .2)); }
+    // greater coverts: overlapping like roof tiles over the flight-feather bases
+    for (let i = 8; i >= 0; i--) { const s = .03 + i / 8 * .93, a = at(s, .03), b = at(s, .44 - (s > .62 ? (s - .62) * .45 : 0));
+      vane(c, a.x, a.y, b.x, b.y, wide(B * .13), settle({ ...GC, outer: .45, round: 1, bend: .02, barbs: 4, ...sh(.01) }, s * .6)); }
+    // median coverts: smaller tiles
+    for (let i = 6; i >= 0; i--) { const s = .02 + i / 6 * .8, a = at(s, .0), b = at(s, .26);
+      vane(c, a.x, a.y, b.x, b.y, wide(B * .12), settle({ ...MC, outer: .5, round: 1, bend: .01, ...sh(.008) }, s * .4)); }
+    // leading-edge band: smooth, body-colored, softly blending into the coverts (no individual tiny feathers)
+    { const K = Math.round(N * .7); c.beginPath(); c.moveTo(LE[0].x, LE[0].y);
+      for (let k = 1; k <= K; k++) c.lineTo(LE[k].x, LE[k].y);
+      for (let k = K; k >= 0; k--) { const p = LE[k], q = TE[k], f = .18 * (1 - k / K * .4); c.lineTo(p.x + (q.x - p.x) * f, p.y + (q.y - p.y) * f); } c.closePath();
+      const gg = c.createLinearGradient(LE[0].x, LE[0].y, TE[0].x, TE[0].y); gg.addColorStop(0, mixCol(LC.base, tuckCol(0, 0), fold)); gg.addColorStop(1, mixCol(LC.end, tuckCol(.1, .05), fold)); c.fillStyle = gg; c.fill(); }
+    // alula: a small feather at the wrist
+    { const a = at(.6, -.02), b = at(.7, -.08); vane(c, a.x, a.y, b.x + (b.x - a.x) * .4, b.y + (b.y - a.y) * .4, B * .04, { ...MC, round: .3, ...sh(.006) }); }
     return { tip: g.tip };
   }
+  let CUR_HI = false; const P_HI = () => CUR_HI;
+  const MIXC = new Map();
 
   /* ---------- the whole bird ---------- */
   // P: { B, t, perch, elev, flex, fold, sweep, neck (0 tucked … 1 stretched), headDX, headDY, headTilt, crestSway, tailBend[], tailFan, legs (0 tucked … 1 down), legReach, blink, pitch }
   function draw(c, P) {
+    R = P.hi ? HI_R : PIX_R; CUR_HI = !!P.hi;
     const B = P.B, t = P.t, pk = P.perchK ?? (P.perch ? 1 : 0);
     c.save(); c.rotate(P.pitch || 0);
-    const farW = wing(c, B, { elev: P.elev * .9, flex: P.flex, fold: P.fold, sweep: P.sweep, t, amp: P.amp || 0 }, true);
+    const fw = P.farW || {}, nw = P.nearW || {};
+    const farFold = fw.fold ?? P.fold;   // a tucked far wing is hidden behind the body: don't draw it
+    const farW = farFold > .9 ? { tip: { x: 0, y: 0 } } : wing(c, B, { elev: fw.elev ?? P.elev * .9, flex: fw.flex ?? P.flex, fold: farFold, sweep: fw.sweep ?? P.sweep, t, amp: P.amp || 0 }, true);
     c.translate(0, 0);
     // tail: three long feathers on a smooth, gently S-curved spine; they swell, taper to soft rounded tips, and fan apart a little toward the end
     const tailBase = { x: -B * .34, y: -B * .05 };
@@ -1271,10 +1342,11 @@ const PXB = (() => {
     // tail coverts: soft curved Fuchsia plumes over the tail base
     tailFeather(1, .5, .28, .6, R.fu, false); tailFeather(-1, .45, .25, .6, R.fu, false); tailFeather(0, 0, .33, .7, R.fu, false);
     // legs
-    if (P.legs > .05) { c.lineCap = 'round'; c.strokeStyle = R.sk[1]; c.lineWidth = Math.max(1.5, B * .045);
-      for (const lx of [-.02, .07]) { const kx = B * (lx + .04 + P.legReach * .12), ky = B * mix(.18, .3, P.legs), fy = B * mix(.2, .44, P.legs);
-        c.beginPath(); c.moveTo(B * lx, B * .16); c.quadraticCurveTo(kx, ky, B * (lx + P.legReach * .18), fy); c.stroke();
-        c.strokeStyle = R.sk[0]; c.beginPath(); c.moveTo(B * (lx - .06 + P.legReach * .18), fy); c.lineTo(B * (lx + .1 + P.legReach * .18), fy); c.stroke(); c.strokeStyle = R.sk[1]; } }
+    if (P.legs > .05) { c.lineCap = 'round'; c.strokeStyle = R.sk[1]; c.lineWidth = Math.max(1.5, B * (P.hi ? .026 : .045));
+      for (const lx of [-.02, .07]) { const back = lx < 0 ? (P.legBack || 0) : 0;      // stretch: one leg reaches straight back, toes pointed
+        const kx = B * (lx + .04 + P.legReach * .12 - back * .14), ky = B * mix(mix(.18, .3, P.legs), .24, back), fx = B * (lx + P.legReach * .18 - back * .34), fy = B * mix(mix(.2, .44, P.legs), .34, back);
+        c.beginPath(); c.moveTo(B * lx, B * .16); c.quadraticCurveTo(kx, ky, fx, fy); c.stroke();
+        c.strokeStyle = R.sk[0]; c.beginPath(); c.moveTo(fx - B * mix(.06, .1, back), fy + B * back * .02); c.lineTo(fx + B * .1 * (1 - back), fy); c.stroke(); c.strokeStyle = R.sk[1]; } }
     // body: plump breast, golden back, flank spikes
     const body = () => { c.beginPath(); c.moveTo(B * .3, -B * .06); c.bezierCurveTo(B * .34, B * .1, B * .2, B * .22, -B * .02, B * .22);
       c.bezierCurveTo(-B * .2, B * .22, -B * .36, B * .12, -B * .4, -B * .02); c.bezierCurveTo(-B * .36, -B * .14, -B * .18, -B * .2, B * .02, -B * .2);
@@ -1282,7 +1354,7 @@ const PXB = (() => {
     const br = 1 + Math.sin(t * 2.4) * .025 * (.4 + pk * .6) + (P.elev || 0) * .03 * (1 - pk) * (P.amp || 0);
     c.save(); c.scale(1, br); body(); c.fillStyle = lit(c, R.fu, 0, -B * .2, 0, B * .22); c.fill(); c.restore();
     c.save(); body(); c.clip();
-    c.fillStyle = lit(c, R.am, 0, -B * .22, 0, -B * .02); c.beginPath(); c.ellipse(-B * .12, -B * .2, B * .3, B * .12, -.05, 0, 7); c.fill();           // golden back
+    c.fillStyle = lit(c, R.bk, 0, -B * .22, 0, -B * .02); c.beginPath(); c.ellipse(-B * .12, -B * .2, B * .3, B * .12, -.05, 0, 7); c.fill();           // golden back
     c.fillStyle = lit(c, R.tq, 0, -B * .22, 0, -B * .08); c.beginPath(); c.ellipse(B * .1, -B * .17, B * .14, B * .07, -.3, 0, 7); c.fill();          // mantle
     for (let k = 0; k < 7; k++) { c.strokeStyle = k % 2 ? R.fu[0] : R.fu[2]; c.lineWidth = 1; c.beginPath(); c.moveTo(-B * (.02 + k * .045), B * .05); c.lineTo(-B * (.12 + k * .045), B * .17); c.stroke(); }   // flank streaks
     const sc = Math.max(2.2, B * .055);
@@ -1294,9 +1366,9 @@ const PXB = (() => {
       c.strokeStyle = R.am[0]; c.lineWidth = 1; c.beginPath(); c.arc(x, y, sc * .5, .2, Math.PI - .2); c.stroke(); }
     c.restore();
     // near wing over the body
-    const nearW = wing(c, B, { elev: P.elev, flex: P.flex, fold: P.fold, sweep: P.sweep, t, amp: P.amp || 0 }, false);
+    const nearW = wing(c, B, { elev: nw.elev ?? P.elev, flex: nw.flex ?? P.flex, fold: nw.fold ?? P.fold, sweep: nw.sweep ?? P.sweep, t, amp: P.amp || 0 }, false);
     // neck + head (the neck stretches forward in flight)
-    const nb = { x: B * .22, y: -B * .12 }, hd = { x: B * mix(.36, .5, P.neck) + (P.headDX || 0), y: B * mix(-.36, -.16, P.neck) + (P.headDY || 0) };
+    const nu = P.neckUp || 0, nb = { x: B * .22, y: -B * .12 }, hd = { x: B * (mix(.36, .5, P.neck) + nu * .04) + (P.headDX || 0), y: B * (mix(-.36, -.16, P.neck) - nu * .14) + (P.headDY || 0) };
     c.beginPath(); c.moveTo(nb.x - B * .1, nb.y - B * .06); c.quadraticCurveTo(nb.x + B * .02, hd.y + B * .02, hd.x - B * .04, hd.y - B * .04);
     c.lineTo(hd.x + B * .03, hd.y + B * .06); c.quadraticCurveTo(nb.x + B * .12, nb.y + B * .04, nb.x + B * .06, nb.y + B * .1); c.closePath();
     c.fillStyle = lit(c, R.fu, nb.x, hd.y, nb.x, nb.y + B * .1); c.fill();
@@ -1313,14 +1385,37 @@ const PXB = (() => {
       c.restore(); }
     // head
     c.save(); c.translate(hd.x, hd.y); c.rotate(P.headTilt || 0);
-    c.beginPath(); c.ellipse(0, 0, B * .1, B * .085, 0, 0, 7); c.fillStyle = lit(c, R.am, 0, -B * .09, 0, B * .08); c.fill();
-    c.beginPath(); c.ellipse(B * .035, B * .022, B * .05, B * .04, 0, 0, 7); c.fillStyle = R.sk[1]; c.fill();                         // bare face
-    // silky crest swept back over the nape
+    c.beginPath(); c.ellipse(0, 0, B * .1, B * .085, 0, 0, 7); c.fillStyle = lit(c, R.hd, 0, -B * .09, 0, B * .08); c.fill();
+    c.beginPath(); c.ellipse(B * .035, B * .022, B * .05, B * .04, 0, 0, 7); c.fillStyle = R.fc[1]; c.fill();                         // bare face
+    if (P.hi) {   // spiky turquoise fan crest, each spike springing a little on its own
+      const up = Math.max(0, Math.min(1.15, P.crestUp ?? .5));
+      for (let k = 0; k < 7; k++) { const aUp = -Math.PI * .95 + k * .22, aBack = -Math.PI * 1.03 + k * .045;
+        const a = mix(aBack, aUp, up) + (P.crestSway || 0) * .35 + Math.sin(t * 5 + k * 1.3) * .05 * (.3 + up), L = B * (.13 + Math.sin(k / 6 * Math.PI) * .07) * mix(1.12, 1, up);
+        const bx = Math.cos(a) * B * .07, by = Math.sin(a) * B * .06, ex = bx + Math.cos(a) * L, ey = by + Math.sin(a) * L, nx = -Math.sin(a) * B * .022, ny = Math.cos(a) * B * .022;
+        c.beginPath(); c.moveTo(bx + nx, by + ny); c.quadraticCurveTo(bx + Math.cos(a) * L * .5 + nx * .8, by + Math.sin(a) * L * .5 + ny * .8, ex, ey); c.quadraticCurveTo(bx + Math.cos(a) * L * .5 - nx * .6, by + Math.sin(a) * L * .5 - ny * .6, bx - nx, by - ny); c.closePath();
+        const g = c.createLinearGradient(bx, by, ex, ey); g.addColorStop(0, R.am[0]); g.addColorStop(.45, R.am[1]); g.addColorStop(1, R.am[2]); c.fillStyle = g; c.fill(); }
+    } else {
     c.beginPath(); c.moveTo(B * .06, -B * .06); c.quadraticCurveTo(-B * .06, -B * .13, -B * (.2 + (P.crestSway || 0) * .03 + Math.sin(t * 1.7) * .012), -B * .02 + ((P.crestSway || 0) * .03 + Math.sin(t * 1.7 + 1) * .012) * B);
     c.quadraticCurveTo(-B * .06, -B * .02, -B * .02, B * .0); c.closePath(); c.fillStyle = lit(c, R.am, 0, -B * .1, 0, 0); c.fill();
+    }
     // hooked beak + pale eye
-    c.beginPath(); c.moveTo(B * .085, -B * .014); c.quadraticCurveTo(B * .155, -B * .012, B * .16, B * .03); c.lineTo(B * .09, B * .022); c.closePath(); c.fillStyle = R.sk[2]; c.fill();
-    if (P.blink > 0) { c.fillStyle = R.sk[0]; c.fillRect(B * .025, -B * .012, B * .03, Math.max(1, B * .012)); }
+    { const op = Math.max(0, Math.min(1, P.beakOpen || 0)) * .55;
+      if (op > .02) { c.save(); c.translate(B * .088, B * .012); c.rotate(op); c.beginPath(); c.moveTo(0, 0); c.lineTo(B * .065, B * .006); c.lineTo(0, B * .014); c.closePath(); c.fillStyle = R.sk[1]; c.fill(); c.restore();
+        c.fillStyle = '#5A1030'; c.beginPath(); c.moveTo(B * .088, B * .008); c.lineTo(B * .088 + Math.cos(op) * B * .06, B * .01 + Math.sin(op) * B * .06); c.lineTo(B * .15, B * .012); c.closePath(); c.fill(); }
+      c.beginPath(); c.moveTo(B * .085, -B * .014); c.quadraticCurveTo(B * .155, -B * .012, B * .16, B * (op > .02 ? .016 : .03)); c.lineTo(B * .09, B * (op > .02 ? .01 : .022)); c.closePath(); c.fillStyle = R.sk[2]; c.fill(); }
+    if (P.hi) {
+      const ex = B * .035, ey = -B * .01, er = B * .036;
+      if ((P.happy || 0) > .5) { c.strokeStyle = '#3A0F45'; c.lineWidth = Math.max(1.4, B * .012); c.lineCap = 'round'; c.beginPath(); c.arc(ex, ey + er * .45, er * .8, Math.PI + .35, -.35); c.stroke(); }   // happy squint
+      else if (P.blink > 0 || (P.lid || 0) > .92) { c.strokeStyle = '#3A0F45'; c.lineWidth = Math.max(1.2, B * .01); c.beginPath(); c.arc(ex, ey, er * .8, .2, Math.PI - .2); c.stroke(); }
+      else { c.fillStyle = '#3A0F45'; c.beginPath(); c.ellipse(ex, ey, er * 1.18, er * 1.24, 0, 0, 7); c.fill(); c.fillStyle = '#FFFFFF'; c.beginPath(); c.ellipse(ex, ey, er, er * 1.06, 0, 0, 7); c.fill();
+        c.fillStyle = '#2E8C93'; c.beginPath(); c.ellipse(ex + er * .25, ey + er * .05, er * .55, er * .62, 0, 0, 7); c.fill();
+        const pz = 1 - (P.alert || 0) * .4;   // alert: wide eyes, small pupils
+        c.fillStyle = '#140818'; c.beginPath(); c.ellipse(ex + er * .32, ey + er * .07, er * .32 * pz, er * .38 * pz, 0, 0, 7); c.fill();
+        c.fillStyle = '#FFFFFF'; c.beginPath(); c.arc(ex + er * .05, ey - er * .3, er * .22, 0, 7); c.fill();
+        const lid = Math.max(0, Math.min(1, P.lid || 0));   // sleepy: a heavy eyelid comes down
+        if (lid > .02) { c.save(); c.beginPath(); c.ellipse(ex, ey, er * 1.2, er * 1.26, 0, 0, 7); c.clip(); c.fillStyle = R.hd[1]; c.fillRect(ex - er * 1.3, ey - er * 1.3, er * 2.6, er * 2.6 * lid);
+          c.strokeStyle = '#3A0F45'; c.lineWidth = Math.max(1.2, B * .01); c.beginPath(); c.moveTo(ex - er * 1.2, ey - er * 1.3 + er * 2.6 * lid); c.lineTo(ex + er * 1.2, ey - er * 1.3 + er * 2.6 * lid); c.stroke(); c.restore(); } }
+    } else if (P.blink > 0) { c.fillStyle = R.sk[0]; c.fillRect(B * .025, -B * .012, B * .03, Math.max(1, B * .012)); }
     else { c.fillStyle = R.sk[0]; c.beginPath(); c.arc(B * .04, -B * .008, Math.max(1.6, B * .03), 0, 7); c.fill(); c.fillStyle = EYE; c.beginPath(); c.arc(B * .04, -B * .008, Math.max(1.2, B * .022), 0, 7); c.fill(); c.fillStyle = INK; c.beginPath(); c.arc(B * .045, -B * .008, Math.max(.8, B * .011), 0, 7); c.fill(); }
     c.restore();
     c.restore();
@@ -1349,6 +1444,7 @@ const PXB = (() => {
   return { draw, finish, R };
 })();
 
+
 /* =====================================================================
    PHOENIX FAMILIAR (v2): an anatomical, textured 3D bird in the hat's
    scene: same lights, shadows and layers. Perches on your shoulder or
@@ -1363,7 +1459,7 @@ function phSafe(fn) {
   try { return fn(); } catch (e) { phOK = false; console.warn('[phoenix] switched off after an error; the hat keeps running.', e); try { PH.hide(); } catch (_) {} return undefined; }
 }
 const PH = (() => { try { return (() => {
-  const ON = CONFIG.phoenix !== false, PIXEL = CONFIG.phoenixStyle === 'pixel';
+  const ON = CONFIG.phoenix !== false, PIXEL = CONFIG.phoenixStyle === 'pixel' || CONFIG.phoenixStyle === 'cartoon', HI = CONFIG.phoenixStyle === 'cartoon';
   const rnd2 = (a, b) => a + Math.random() * (b - a), cl = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, t) => a + (b - a) * t;
   const ease = t => t * t * (3 - 2 * t);
   const X1 = v3(1, 0, 0), UP = v3(0, 1, 0);
@@ -1769,6 +1865,7 @@ const PH = (() => { try { return (() => {
     f.s.position.copy(at); f.v.copy(vel); f.w = w; f.life = life; f.age = 0; f.wob = rnd2(0, 6); f.a = a; f.s.visible = true;
   }
   function burst(at, s) {
+    if (HI) { FLOW.burst(at, s); return; }
     if (PIXEL) { for (let k = 0; k < 34; k++) { const a = Math.random() * 6.28, r = rnd2(0, 5); pxEmit(at.clone().add(v3(Math.cos(a) * r, rnd2(-2, 3), Math.sin(a) * r).multiplyScalar(s)), v3(Math.cos(a) * rnd2(6, 30), rnd2(20, 60), Math.sin(a) * rnd2(6, 30)).multiplyScalar(s), rnd2(3.5, 6.5) * s, rnd2(.5, 1), 'flame'); }
       for (let k = 0; k < 26; k++) { const a = Math.random() * 6.28; pxEmit(at.clone(), v3(Math.cos(a) * rnd2(15, 45), rnd2(15, 65), Math.sin(a) * rnd2(15, 45)).multiplyScalar(s), 1, rnd2(.6, 1.3), 'spark'); } return; }
     for (let k = 0; k < 50; k++) emitFlame(at.clone().add(v3(rnd2(-4, 4), rnd2(-2, 3), rnd2(-4, 4)).multiplyScalar(s)), v3(rnd2(-12, 12), rnd2(25, 70), rnd2(-12, 12)).multiplyScalar(s), rnd2(4, 9) * s, rnd2(.45, .95), .5);
@@ -1815,7 +1912,7 @@ const PH = (() => { try { return (() => {
   function toggle() {
     const P = shoulderPerch();
     if (!st.visible) {
-      Object.assign(st, { visible: true, appearT: 0, mode: 'perch', spot: 'shoulder', timer: rnd2(...CONFIG.phoenixPerchSeconds), pitch: 0, roll: 0, pv: 0, rv: 0, lift: 0, open: 0, headW: null, depth: 'front' });
+      Object.assign(st, { mood: 'happy', moodT: 3, crestV: 8, visible: true, appearT: 0, mode: 'perch', spot: 'shoulder', timer: rnd2(...CONFIG.phoenixPerchSeconds), pitch: 0, roll: 0, pv: 0, rv: 0, lift: 0, open: 0, headW: null, depth: 'front' });
       st.pos.copy(P.p).add(v3(0, perchHeight(), 0)); st.fwd.copy(faceDir(P.out)); plumes.forEach(t => t.p = []);
       burst(P.p.clone().add(v3(0, 5 * sc(), 0)), sc());
     } else { st.visible = false; st.appearT = 0; burst(st.pos.clone(), sc() * .8); if (st.spot === 'brim' && st.mode === 'perch') hatKick(-1); }
@@ -1843,7 +1940,7 @@ const PH = (() => { try { return (() => {
     // hops: now and then it hops a few centimeters along your shoulder (crouch, jump with a wing flick, land)
     st.hopT = (st.hopT ?? 9) + dt; st.perchOff = st.perchOff ?? 0; st.perchCur = st.perchCur ?? 0;
     if (st.mode === 'perch' && st.spot === 'shoulder' && st.hopT > 1 && st.lift < .1 && !st.preen && Math.random() < dt * .09) {
-      st.hopT = 0; st.perchOff = cl(st.perchOff + (Math.random() < .5 ? -1 : 1) * rnd2(2.5, 4) * sc(), -4.5 * sc(), 4.5 * sc()); if (Math.abs(st.perchOff) > 4 * sc()) st.perchOff *= -.5; }
+      st.hopT = 0; st.crestV = (st.crestV || 0) + 5; st.perchOff = cl(st.perchOff + (Math.random() < .5 ? -1 : 1) * rnd2(2.5, 4) * sc(), -4.5 * sc(), 4.5 * sc()); if (Math.abs(st.perchOff) > 4 * sc()) st.perchOff *= -.5; }
     const hu = cl((st.hopT - .1) / .32, 0, 1), hopArc = st.hopT < .45 ? Math.sin(Math.PI * hu) : 0;
     if (st.hopT < .1) st.cv += 14 * sc() * dt * 60 * .016;                       // crouch to spring
     st.perchCur += (st.perchOff - st.perchCur) * (st.hopT < .45 ? hu * .35 : .2);
@@ -1916,9 +2013,15 @@ const PH = (() => { try { return (() => {
       st.open = mix(st.open, 1, 1 - Math.exp(-dt * 6)); st.crouch = mix(st.crouch, 0, .2); st.preen = 0;
       st.fan = mix(st.fan, cl(st.flare + Math.abs(turn) * 1.5, 0, 1), 1 - Math.exp(-dt * 6));
       st.dipV += (-60 * st.dip - 7 * st.dipV) * dt;
-      if (st.mode === 'land' && (dist < 1.4 * s || (dist < 3.5 * s && st.vel.length() < 45 * s))) { st.mode = 'perch'; st.timer = rnd2(...CONFIG.phoenixPerchSeconds); st.pv = st.rv = 0; st.shuffle = .9; if (st.spot === 'brim') hatKick(1); }
+      if (st.mode === 'land' && (dist < 1.4 * s || (dist < 3.5 * s && st.vel.length() < 45 * s))) { st.mode = 'perch'; st.timer = rnd2(...CONFIG.phoenixPerchSeconds); st.pv = st.rv = 0; st.shuffle = .9; st.crestV = (st.crestV || 0) + 8; st.mood = 'happy'; st.moodT = 2.5; if (st.spot === 'brim') hatKick(1); }
       // fire trails from the wingtips and plumes
-      if (st.visible && st.appear > .5 && PIXEL) {
+      if (st.visible && st.appear > .5 && HI && PX.emit) {
+        const E = PX.emit, back = st.vel.clone().multiplyScalar(-.12), j = () => v3(rnd2(-.6, .6), rnd2(-.6, .6), rnd2(-.6, .6)).multiplyScalar(s);
+        if (E.tail) FLOW.emit('tailTip', E.tail.clone().add(j()), back.clone().add(v3(0, 8 * s, 0)), 2.6 * s, rnd2(1.1, 1.5), s);
+        if (E.tailMid) FLOW.emit('tailMid', E.tailMid.clone().add(j()), back.clone().add(v3(0, 6 * s, 0)), 1.8 * s, rnd2(.8, 1.1), s);
+        if (E.near) FLOW.emit('wingN', E.near.clone().add(j()), back.clone(), .9 * s, rnd2(.5, .8), s);
+        if (E.far) FLOW.emit('wingF', E.far.clone().add(j()), back.clone(), .8 * s, rnd2(.5, .8), s);
+      } else if (st.visible && st.appear > .5 && PIXEL && !HI) {
         const cR = v3(1, 0, 0).applyQuaternion(camera.quaternion), cU = v3(0, 1, 0).applyQuaternion(camera.quaternion), Lc = 16 * s;
         const tail = st.pos.clone().addScaledVector(cR, -PX.dir * .55 * Lc).addScaledVector(cU, -.05 * Lc);
         const n = Math.random() < dt * 48 ? 1 : 0;
@@ -1934,6 +2037,24 @@ const PH = (() => { try { return (() => {
     { const b = brimPerch().local.clone().setY(0).normalize(), ax = v3().crossVectors(UP, b).normalize(); brimQ.setFromAxisAngle(ax.lengthSq() ? ax : X1, st.dip * (st.visible ? st.appear : 0)); }
     // wingbeat clock: ~2.6 beats per second, faster on takeoff
     st.phase += dt * Math.PI * 2 * (st.mode === 'perch' ? 4.2 : 2.4 + st.flapAmp * .9);
+    // ---- moods: the mohawk carries the expression; it stretches on its own while perched ----
+    st.moodT = (st.moodT ?? 0) - dt;
+    if (st.mode === 'perch' && st.moodT <= 0) { const r = Math.random(); st.mood = r < .42 ? 'relaxed' : r < .67 ? 'curious' : r < .82 ? 'happy' : 'sleepy'; st.moodT = rnd2(4, 9); if (st.mood === 'curious') st.hrT = rnd2(-.45, .45); }
+    if (st.mode !== 'perch') st.stretchKind = null;
+    if (st.mode === 'perch' && st.visible && !st.stretchKind && st.lift < .05 && !st.preen && (st.hopT ?? 9) > 1 && Math.random() < dt * .08) { st.stretchKind = ['wingleg', 'wingsup', 'neck'][Math.random() * 3 | 0]; st.stretchT = 0; }
+    st.stretchK = 0;
+    if (st.stretchKind) { st.stretchT += dt; const D = st.stretchKind === 'wingleg' ? 2.8 : st.stretchKind === 'neck' ? 2.6 : 2.2, u = st.stretchT / D;
+      st.stretchK = u < .3 ? ease(u / .3) : u > .72 ? ease(Math.max(0, (1 - u) / .28)) : 1; if (u >= 1) { st.stretchKind = null; st.stretchK = 0; } }
+    const mood = st.mode !== 'perch' ? 'fly' : st.lift > .3 ? 'alert' : (st.mood || 'relaxed');
+    const crestT = { relaxed: .5, curious: .85, happy: 1.05, sleepy: .08, alert: 1.1, fly: 0 }[mood] + (st.stretchKind === 'neck' ? .6 * st.stretchK : 0);
+    st.crest = st.crest ?? .5; st.crestV = st.crestV || 0;
+    st.crestV += (90 * (crestT - st.crest) - 2 * .4 * Math.sqrt(90) * st.crestV) * dt; st.crest += st.crestV * dt;      // bouncy spring
+    const ez = k => 1 - Math.exp(-dt * k);
+    st.lid = (st.lid || 0) + (((mood === 'sleepy' ? .55 : 0) + (st.stretchKind === 'neck' ? st.stretchK : 0)) - (st.lid || 0)) * ez(4);
+    st.happyE = mood === 'happy' && Math.sin(t * 1.4) > .1 ? 1 : 0;
+    st.alertE = (st.alertE || 0) + ((mood === 'alert' ? 1 : 0) - (st.alertE || 0)) * ez(8);
+    st.chirp = Math.max(0, (st.chirp || 0) - dt); if ((mood === 'happy' || mood === 'curious') && !st.chirp && Math.random() < dt * .5) st.chirp = .28;
+    st.beak = (st.stretchKind === 'neck' ? st.stretchK : 0) + (st.chirp > 0 ? Math.sin((.28 - st.chirp) / .28 * Math.PI) * .5 : 0);
     // head: quick saccades that snap to a new direction and hold, like a real bird
     st.nextLook -= dt;
     if (st.nextLook <= 0) { st.nextLook = rnd2(.5, 2.4); st.hyT = st.mode === 'perch' ? rnd2(-.9, .9) : rnd2(-.2, .2); st.hpT = rnd2(-.3, .25); st.hrT = Math.random() < .25 ? rnd2(-.5, .5) : 0; }
@@ -1950,7 +2071,8 @@ const PH = (() => { try { return (() => {
         if (sp.x < x0 || sp.x > x1 || sp.y > top + .05) st.depth = want;
       }
     }
-    if (PIXEL && st.visible && st.appear > .5 && st.mode === 'perch' && Math.random() < dt * 2.5) {
+    if (HI && st.visible && st.appear > .5 && st.mode === 'perch' && PX.emit && PX.emit.tail) FLOW.emit('wisp', PX.emit.tail.clone(), v3(rnd2(-3, 3), rnd2(6, 12), rnd2(-3, 3)).multiplyScalar(s), .75 * s, rnd2(.9, 1.3), s);
+    if (PIXEL && !HI && st.visible && st.appear > .5 && st.mode === 'perch' && Math.random() < dt * 2.5) {
       const cR = v3(1, 0, 0).applyQuaternion(camera.quaternion); pxEmit(st.pos.clone().addScaledVector(cR, -PX.dir * rnd2(.3, .9) * 16 * s).add(v3(0, rnd2(-6, 0) * s, 0)), v3(rnd2(-4, 4), rnd2(8, 18), rnd2(-4, 4)).multiplyScalar(s), 1, rnd2(.8, 1.5), 'ember');
     }
     if (!PIXEL && st.visible && st.appear > .5 && typeof sparks !== 'undefined' && plumes[0].p.length && Math.random() < dt * (st.mode === 'perch' ? 2 : 10)) {
@@ -1959,7 +2081,8 @@ const PH = (() => { try { return (() => {
       else if (p && sparks.length < MAXP - MOTES) sparks.push({ p: p.clone(), v: v3(rnd2(-6, 6), rnd2(8, 22), rnd2(-6, 6)).multiplyScalar(s), age: 0, life: rnd2(.5, 1.1), c: SPARK[Math.random() * 3 | 0] });
     }
     updateFlames(dt);
-    if (PIXEL) { PFX.step(dt, t, s); PFX.render(t, s, false); }
+    if (PIXEL && !HI) { PFX.step(dt, t, s); PFX.render(t, s, false); }
+    if (HI) { FLOW.step(dt, t, s); FLOW.render(t, s, false); }
     pose(t, dt);
   }
 
@@ -2120,14 +2243,14 @@ const PH = (() => { try { return (() => {
   /* =========================== PIXEL-ART PHOENIX ===========================
      The bird is drawn as crisp GACA pixel art onto a small canvas every frame (full frame rate), and that
      canvas is a camera-facing cutout inside the 3D scene, so the hat hides it or covers it pixel by pixel. */
-  const PX = { N: 448, fx: [], dir: 1, sx: 1, sxv: 0, pk: 1, tb: 0, tbv: 0, lastVy: 0, neck: 0, legs: 1 };
+  const PX = { N: HI ? 768 : 448, fx: [], dir: 1, sx: 1, sxv: 0, pk: 1, tb: 0, tbv: 0, lastVy: 0, neck: 0, legs: 1 };
   const PC = { f: '#DF41CF', ft: '#EFA0E7', a: '#FFCE00', at: '#FFE67F', t: '#56E2E1', tt: '#B3F2F1', l: '#C1BFFF', am: '#512EAB', ink: '#0D004D' };
   const PSH = { f: '#A92A9C', a: '#D99A00', t: '#2FB0AF', am: '#3B1F82', ft: '#C873BF' };
   const PAL = [PC.ink, PC.am, PSH.am, PC.f, PSH.f, PC.ft, PC.a, PSH.a, PC.at, PC.t, PSH.t, PC.tt, PC.l, '#FFFFFF'].map(h => { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; });
   if (PIXEL) {
-    PX.cv = document.createElement('canvas'); PX.cv.width = PX.cv.height = PX.N; PX.ctx = PX.cv.getContext('2d', { willReadFrequently: true });
-    PX.tex = new T.CanvasTexture(PX.cv); PX.tex.magFilter = PX.tex.minFilter = T.NearestFilter; PX.tex.generateMipmaps = false; PX.tex.encoding = T.sRGBEncoding;
-    PX.mesh = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ map: PX.tex, transparent: true, alphaTest: .5, toneMapped: false, side: T.DoubleSide }));
+    PX.cv = document.createElement('canvas'); PX.cv.width = PX.cv.height = PX.N; PX.ctx = PX.cv.getContext('2d', { willReadFrequently: !HI });   // the high-res style never reads pixels back, so it stays on the fast (GPU) canvas
+    PX.tex = new T.CanvasTexture(PX.cv); PX.tex.magFilter = PX.tex.minFilter = HI ? T.LinearFilter : T.NearestFilter; PX.tex.generateMipmaps = false; PX.tex.encoding = T.sRGBEncoding;
+    PX.mesh = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ map: PX.tex, transparent: true, alphaTest: HI ? .04 : .5, toneMapped: false, side: T.DoubleSide }));
     PX.mesh.frustumCulled = false; PX.mesh.visible = false; PX.mesh.renderOrder = 2; scene.add(PX.mesh);
   }
   /* =========================== PIXEL FLAMES ===========================
@@ -2135,7 +2258,7 @@ const PH = (() => { try { return (() => {
      drawn as crisp pixel art on the same grid as the bird. Each particle goes to the FRONT or BACK layer
      on its own, by its depth relative to your head, so a trail can wrap around you. */
   const PFX = (() => {
-    const MAX = 260, CELL = 16, COLS = 6, ROWS = 3;
+    const MAX = 260, CELL = HI ? 64 : 16, COLS = 6, ROWS = 3;
     // sprite sheet: 4 flicker frames of a pixel flame + a spark + an ember, in 3 heat stages (hot → cooling)
     const atlas = document.createElement('canvas'); atlas.width = CELL * COLS; atlas.height = CELL * ROWS; const a = atlas.getContext('2d');
     const heat = [['#FFFFFF', '#FFE67F', '#FFCE00'], ['#FFE67F', '#FFCE00', '#DF41CF'], ['#FFCE00', '#DF41CF', '#512EAB']];   // core, middle, edge
@@ -2162,21 +2285,39 @@ const PH = (() => { try { return (() => {
       // ember: a single glowing 2x2 pixel
       const ex = 5 * CELL + 7, ey = r * CELL + 7; a.fillStyle = OUT; a.fillRect(ex - 1, ey - 1, 4, 4); a.fillStyle = heat[r][1]; a.fillRect(ex, ey, 2, 2);
     }
-    const tex = new T.CanvasTexture(atlas); tex.magFilter = tex.minFilter = T.NearestFilter; tex.generateMipmaps = false;
+    if (HI) {   // smooth, glowing cartoon flames instead of pixel ones
+      a.clearRect(0, 0, atlas.width, atlas.height);
+      for (let r = 0; r < ROWS; r++) {
+        for (let f = 0; f < 4; f++) {
+          const ox = f * CELL + CELL / 2, oy = r * CELL, sway = Math.sin(f * 1.57) * 5;
+          const path = () => { a.beginPath(); a.moveTo(ox + sway, oy + 3); a.bezierCurveTo(ox + 20 + sway * .5, oy + 22, ox + 19, oy + 44, ox, oy + 60);
+            a.bezierCurveTo(ox - 19, oy + 44, ox - 20 + sway * .5, oy + 22, ox + sway, oy + 3); a.closePath(); };
+          const g = a.createRadialGradient(ox, oy + 44, 2, ox, oy + 36, 34); g.addColorStop(0, heat[r][0]); g.addColorStop(.35, heat[r][1]); g.addColorStop(.75, heat[r][2]); g.addColorStop(1, 'rgba(0,0,0,0)');
+          path(); a.fillStyle = g; a.fill();
+        }
+        const sx = 4 * CELL + CELL / 2, sy = r * CELL + CELL / 2;   // soft four-point spark
+        a.fillStyle = heat[r][1]; a.beginPath(); a.moveTo(sx, sy - 22); a.quadraticCurveTo(sx + 3, sy - 3, sx + 22, sy); a.quadraticCurveTo(sx + 3, sy + 3, sx, sy + 22); a.quadraticCurveTo(sx - 3, sy + 3, sx - 22, sy); a.quadraticCurveTo(sx - 3, sy - 3, sx, sy - 22); a.fill();
+        a.fillStyle = heat[r][0]; a.beginPath(); a.arc(sx, sy, 5, 0, 7); a.fill();
+        const ex = 5 * CELL + CELL / 2, ey = r * CELL + CELL / 2, eg = a.createRadialGradient(ex, ey, 0, ex, ey, 14);   // soft ember
+        eg.addColorStop(0, heat[r][0]); eg.addColorStop(.5, heat[r][1]); eg.addColorStop(1, 'rgba(0,0,0,0)'); a.fillStyle = eg; a.fillRect(ex - 16, ey - 16, 32, 32);
+      }
+    }
+    const tex = new T.CanvasTexture(atlas); tex.magFilter = tex.minFilter = HI ? T.LinearFilter : T.NearestFilter; tex.generateMipmaps = false;
     const mat = new T.ShaderMaterial({
-      uniforms: { uAtlas: { value: tex }, uScale: { value: 500 }, uPx: { value: 3 } },
-      vertexShader: `uniform float uScale; uniform float uPx; attribute float aSize; attribute float aFrame; attribute float aRow; attribute float aAlpha;
+      uniforms: { uAtlas: { value: tex }, uScale: { value: 500 }, uPx: { value: 3 }, uHi: { value: HI ? 1 : 0 } },
+      vertexShader: `uniform float uScale; uniform float uPx; uniform float uHi; attribute float aSize; attribute float aFrame; attribute float aRow; attribute float aAlpha;
         varying float vF; varying float vR; varying float vA;
         void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;
           float raw = aSize * uScale / -mv.z, k = max(1.0, floor(raw / (16.0 * uPx) + 0.5));   // whole-number scales only: stays crisp pixel art
-          gl_PointSize = 16.0 * uPx * k; vF = aFrame; vR = aRow; vA = aAlpha; }`,
-      fragmentShader: `uniform sampler2D uAtlas; varying float vF; varying float vR; varying float vA;
+          gl_PointSize = uHi > 0.5 ? raw * 1.4 : 16.0 * uPx * k; vF = aFrame; vR = aRow; vA = aAlpha; }`,
+      fragmentShader: `uniform sampler2D uAtlas; uniform float uHi; varying float vF; varying float vR; varying float vA;
         void main() { vec2 pc = gl_PointCoord; vec4 c = texture2D(uAtlas, vec2((vF + pc.x) / 6.0, 1.0 - (vR + pc.y) / 3.0));
+          if (uHi > 0.5) { float al = c.a * vA; if (al < 0.02) discard; gl_FragColor = vec4(c.rgb, al); return; }
           if (c.a < 0.5) discard;
           vec2 cell = floor(pc * 16.0); float d = fract(sin(dot(cell + vec2(vF * 7.0, vR * 3.0), vec2(12.9898, 78.233))) * 43758.5453);
           if (d > vA) discard;                 // dissolves pixel by pixel at the end of its life
           gl_FragColor = vec4(c.rgb, 1.0); }`,
-      depthTest: true, depthWrite: false, transparent: false });
+      depthTest: true, depthWrite: false, transparent: HI });
     const mk = () => { const g = new T.BufferGeometry();
       g.setAttribute('position', new T.BufferAttribute(new Float32Array(MAX * 3), 3).setUsage(T.DynamicDrawUsage));
       for (const n of ['aSize', 'aFrame', 'aRow', 'aAlpha']) g.setAttribute(n, new T.BufferAttribute(new Float32Array(MAX), 1).setUsage(T.DynamicDrawUsage));
@@ -2212,7 +2353,94 @@ const PH = (() => { try { return (() => {
     return { add, step, render, exportBack, importBack };
   })();
 
-  function pxEmit(at, vel, w, life, kind) { PFX.add(at, vel, w, life, kind); }
+  /* =========================== FLAME WIND (high-res style) ===========================
+     Flames flow off the phoenix as continuous ribbons. Each point along a ribbon rides a swirling
+     air current and rises with heat, so the ribbons curl and twist, then thin, fray and evaporate.
+     Each ribbon segment goes to the FRONT or BACK layer by its own depth. */
+  const FLOW = (() => {
+    const MAXPTS = 70;
+    const strands = new Map();       // id → { pts: [{p, v, age, life, w}], seed, emitting }
+    const mat = new T.ShaderMaterial({
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: `attribute float aU; attribute float aV; attribute float aAge; attribute float aSeed;
+        varying float vU; varying float vV; varying float vAge; varying float vSeed;
+        void main() { vU = aU; vV = aV; vAge = aAge; vSeed = aSeed; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `uniform float uTime; varying float vU; varying float vV; varying float vAge; varying float vSeed;
+        float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+        void main() {
+          float u = clamp(vAge, 0.0, 1.0);
+          vec3 hot = vec3(1.0, .97, .85), amb = vec3(1.0, .81, .0), fuc = vec3(.87, .25, .81), ame = vec3(.32, .18, .67);
+          vec3 c = u < .16 ? mix(hot, amb, u / .16) : u < .45 ? mix(amb, fuc, (u - .16) / .29) : mix(fuc, ame, (u - .45) / .55);
+          float edge = pow(max(0.0, 1.0 - abs(vV)), 1.5);
+          // flowing flame texture: noise scrolling along the ribbon; it frays the edges as the flame ages
+          float n = n2(vec2(vU * 2.2 - uTime * 2.4 + vSeed * 17.0, vV * 1.7 + uTime * .6)) * .65 + n2(vec2(vU * 5.0 - uTime * 4.0, vV * 3.0 - vSeed * 9.0)) * .35;
+          float fray = smoothstep(u * .9, u * .9 + .35, n * edge + .15);
+          float a = edge * fray * (1.0 - smoothstep(.5, 1.0, u)) * smoothstep(0.0, .05, u) * 1.15;
+          if (a < .01) discard;
+          gl_FragColor = vec4(c, a); }`,
+      transparent: true, depthTest: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide });
+    const MAXV = 12 * MAXPTS * 6;
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.BufferAttribute(new Float32Array(MAXV * 3), 3).setUsage(T.DynamicDrawUsage));
+    for (const n of ['aU', 'aV', 'aAge', 'aSeed']) geo.setAttribute(n, new T.BufferAttribute(new Float32Array(MAXV), 1).setUsage(T.DynamicDrawUsage));
+    const mesh = new T.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = 4; mesh.visible = false; scene.add(mesh);
+    const strand = (id, seed) => { let S = strands.get(id); if (!S) { S = { pts: [], seed: seed ?? Math.random(), emitting: true }; strands.set(id, S); } return S; };
+    function emit(id, at, vel, w, life, s = 1) {
+      let S = strand(id); const last = S.pts[S.pts.length - 1];
+      if (last && last.age < .2 && last.p.distanceTo(at) > 14 * s) { strands.delete(id); strands.set(id + '~' + Math.random(), S); S.emitting = false; S = strand(id); }   // jumped: start a new ribbon
+      S.emitting = true; S.pts.push({ p: at.clone(), v: vel.clone(), age: 0, life, w }); if (S.pts.length > MAXPTS) S.pts.shift(); }
+    // summon / vanish: a ring of ribbons that spirals outward and swirls away
+    const bursts = [];
+    function burst(at, s) { const n = 6, spin = Math.random() < .5 ? 1 : -1;
+      for (let k = 0; k < n; k++) { const id = 'b' + Math.random(); strand(id); bursts.push({ id, a: k / n * Math.PI * 2, at: at.clone(), t: 0, s, spin, up: rnd2(26, 40), r0: rnd2(4, 7) }); } }
+    const swirl = (p, t, seed, s) => v3(
+      Math.sin(p.y * .09 + t * 1.3 + seed * 6.3) + Math.sin(p.z * .07 - t * .9 + seed * 2.1),
+      Math.cos(p.x * .08 - t * 1.1 + seed * 4.0) * .6 + .35,
+      Math.sin(p.x * .06 + t * .8 + seed * 1.7) - Math.cos(p.y * .1 + t * 1.4 + seed * 5.2)).multiplyScalar(70 * s);
+    function step(dt, t, s) {
+      mat.uniforms.uTime.value = t;
+      for (const B of bursts) { B.t += dt; if (B.t < .6) { const r = (B.r0 + B.t * 10) * s, a = B.a + B.spin * B.t * 9;      // a helix that climbs and widens
+        emit(B.id, B.at.clone().add(v3(Math.cos(a) * r, (B.t * B.up - 6) * s, Math.sin(a) * r)), v3(-Math.sin(a) * 10 * B.spin, 14, Math.cos(a) * 10 * B.spin).multiplyScalar(s), 2.2 * s, rnd2(.7, 1.05), s); } else strands.get(B.id) && (strands.get(B.id).emitting = false); }
+      for (let i = bursts.length - 1; i >= 0; i--) if (bursts[i].t > .6) bursts.splice(i, 1);
+      for (const [id, S] of strands) {
+        for (const q of S.pts) { q.age += dt; q.v.addScaledVector(swirl(q.p, t, S.seed, s), dt); q.v.y += 26 * s * dt; q.v.multiplyScalar(Math.exp(-1.2 * dt)); q.p.addScaledVector(q.v, dt); }
+        while (S.pts.length && S.pts[0].age > S.pts[0].life) S.pts.shift();
+        if (!S.pts.length && !S.emitting) strands.delete(id);
+        S.emitting = false;      // emitters re-mark themselves every frame they emit
+      }
+    }
+    const isBack = (p, s) => !!LAYER && p.z < headPos.z - 3 * s;
+    const view = v3(), side = v3(), tg = v3();
+    function render(t, s, backOnly) {
+      const P = geo.attributes.position.array, U = geo.attributes.aU.array, V = geo.attributes.aV.array, A = geo.attributes.aAge.array, SD = geo.attributes.aSeed.array;
+      let n = 0;
+      const put = (p, w, sd, u, v, age, seed) => { P[n * 3] = p.x + sd.x * w * v; P[n * 3 + 1] = p.y + sd.y * w * v; P[n * 3 + 2] = p.z + sd.z * w * v; U[n] = u; V[n] = v; A[n] = age; SD[n] = seed; n++; };
+      for (const [, S] of strands) {
+        const pts = S.pts; if (pts.length < 2) continue;
+        for (let i = 0; i < pts.length - 1 && n + 6 <= MAXV; i++) {
+          const a = pts[i], b = pts[i + 1];
+          if (a.p.distanceTo(b.p) > 16 * s) continue;              // never draw a long straight bridge
+          const back = backOnly ? true : isBack(a.p, s); if (LAYER && (IS_FRONT ? back : !back)) continue;
+          const sides = [a, b].map(q => { tg.copy(b.p).sub(a.p); view.copy(camera.position).sub(q.p).normalize(); const sv = v3().crossVectors(tg, view); if (sv.lengthSq() < 1e-6) sv.set(1, 0, 0); return sv.normalize(); });
+          const W = q => { const u = q.age / q.life; return q.w * (.35 + 1.25 * Math.sin(Math.PI * Math.min(1, u * 1.5))) * Math.pow(Math.max(0, 1 - u), .45); };
+          const ua = i * .12, ub = (i + 1) * .12, ga = a.age / a.life, gb = b.age / b.life;
+          put(a.p, W(a), sides[0], ua, -1, ga, S.seed); put(b.p, W(b), sides[1], ub, -1, gb, S.seed); put(b.p, W(b), sides[1], ub, 1, gb, S.seed);
+          put(a.p, W(a), sides[0], ua, -1, ga, S.seed); put(b.p, W(b), sides[1], ub, 1, gb, S.seed); put(a.p, W(a), sides[0], ua, 1, ga, S.seed);
+        }
+      }
+      geo.setDrawRange(0, n); mesh.visible = n > 0;
+      for (const k of ['position', 'aU', 'aV', 'aAge', 'aSeed']) geo.attributes[k].needsUpdate = true;
+    }
+    // the back layer gets the ribbon points (it draws only the parts that are behind you)
+    const exportAll = () => [...strands.values()].slice(0, 12).map(S => [S.seed, S.pts.slice(-45).flatMap(q => [q.p.x, q.p.y, q.p.z, q.age, q.life, q.w])]);
+    function importAll(arr) { strands.clear(); (arr || []).forEach((r, i) => { const S = { seed: r[0], pts: [], emitting: false }; const f = r[1];
+      for (let k = 0; k < f.length; k += 6) S.pts.push({ p: v3(f[k], f[k + 1], f[k + 2]), v: v3(), age: f[k + 3], life: f[k + 4], w: f[k + 5] }); strands.set('i' + i, S); }); }
+    return { emit, burst, step, render, exportAll, importAll };
+  })();
+
+  function pxEmit(at, vel, w, life, kind) { if (!HI) PFX.add(at, vel, w, life, kind); }
 
   // ----- 2D drawing helpers (texel space) -----
   const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
@@ -2280,13 +2508,19 @@ const PH = (() => { try { return (() => {
     camera.updateMatrixWorld(); camR.set(1, 0, 0).applyQuaternion(camera.quaternion); camU.set(0, 1, 0).applyQuaternion(camera.quaternion);
     const dist = Math.max(10, camera.position.distanceTo(st.pos)), Hs = renderer.domElement.height || 1080;
     const pxPerCm = Hs / (2 * dist * Math.tan(T.MathUtils.degToRad(camera.fov / 2)));
-    const texelCm = CONFIG.phoenixPixelSize * (Hs / 1080) / pxPerCm;
+    const reachCm = 16 * s * 2.75;                                   // body + the long tail, from the bird's center
+    const texelCm = Math.max((HI ? 1.25 : CONFIG.phoenixPixelSize) * (Hs / 1080) / pxPerCm, reachCm / (N * .7));
+    // draw the bird toward its head side and a little high, so the tail (behind and below) gets the room
+    const offX = N * .2 * (PX.sx || 1), offY = -N * .1, ccx = N / 2 + offX, ccy = N / 2 + offY;
+    const placeMesh = () => {
+      PX.mesh.position.copy(st.pos).addScaledVector(camR, -offX * texelCm).addScaledVector(camU, offY * texelCm);
+      if (st.mode === 'perch') PX.mesh.position.addScaledVector(camera.position.clone().sub(st.pos).normalize(), 12 * s);   // perched: sits just in front of your shoulder
+      PX.mesh.quaternion.copy(camera.quaternion); PX.mesh.scale.setScalar(N * texelCm); };
     const toT = p => { const d = p.clone().sub(st.pos); return { x: N / 2 + d.dot(camR) / texelCm, y: N / 2 - d.dot(camU) / texelCm }; };
     // if frames are running slow, redraw the pixel art every other frame (it still moves smoothly through the scene)
     PX.ema = PX.ema === undefined ? .016 : PX.ema + ((dt || .016) - PX.ema) * .05;
     if (PX.drawn && PX.ema > .024 && (PX.skip = !PX.skip)) {
-      PX.mesh.position.copy(st.pos); if (st.mode === 'perch') PX.mesh.position.addScaledVector(camera.position.clone().sub(st.pos).normalize(), 12 * s);
-      PX.mesh.quaternion.copy(camera.quaternion); PX.mesh.scale.setScalar(N * texelCm); return;
+      placeMesh(); return;
     }
     PX.drawn = true;
     c.clearRect(0, 0, N, N);
@@ -2316,29 +2550,49 @@ const PH = (() => { try { return (() => {
         headDX: hox * Math.sign(PX.sx || 1) + bob, headDY: hoy, headTilt: (st.hr || 0) * .5 + (st.hp || 0) * .4, crestSway: (st.cx || 0) * 2,
         tailBend: bends, tailFan: st.fan, tailDroop: (1 - PX.pk) * st.flare * .6, legs: PX.legs, legReach: (1 - PX.pk) * st.flare,
         blink: st.blink, pitch: mix(flightPitch, perchPitch, PX.pk) - st.flare * .7 * (1 - PX.pk) };
-      const sx = Math.sign(PX.sx || 1) * Math.max(.12, Math.abs(PX.sx));
-      c.save(); c.translate(N / 2, N / 2); c.scale(sx * pop, pop); PXB.draw(c, P); c.restore();
+      const sx = Math.sign(PX.sx || 1) * Math.max(HI ? .35 : .12, Math.abs(PX.sx));
+      { const sk = st.stretchKind, k = st.stretchK || 0;
+        Object.assign(P, { crestUp: st.crest ?? .5, lid: st.lid || 0, happy: st.happyE || 0, alert: st.alertE || 0, beakOpen: st.beak || 0,
+          neckUp: sk === 'neck' ? k : 0, legBack: sk === 'wingleg' ? k : 0,
+          nearW: sk === 'wingleg' ? { fold: mix(P.fold, .12, k), elev: -.7 * k, sweep: -.3 * k } : sk === 'wingsup' ? { fold: mix(P.fold, .1, k), elev: .95 * k } : undefined,
+          farW: sk === 'wingsup' ? { fold: mix(P.fold, .1, k), elev: .9 * k } : undefined });
+        if (sk === 'wingleg') P.pitch += .15 * k; }
+      c.save(); c.translate(ccx, ccy); c.scale(sx * pop, pop); const tips = PXB.draw(c, Object.assign(P, { hi: HI })); c.restore();
+      PX.tipsLocal = { tips, pitch: P.pitch || 0, sx, pop, B: P.B, folded: (P.fold || 0) > .8 };
     }
-    PXB.finish(c, N, N);
+    if (!HI) PXB.finish(c, N, N);
+    else {
+      if (!PX.oc) { PX.oc = document.createElement('canvas'); PX.oc.width = PX.oc.height = N; PX.octx = PX.oc.getContext('2d'); }
+      const o = PX.octx, w = 1.4; o.clearRect(0, 0, N, N);
+      o.filter = `drop-shadow(${w}px 0 0 rgba(42,11,58,.85)) drop-shadow(-${w}px 0 0 rgba(42,11,58,.85)) drop-shadow(0 ${w}px 0 rgba(42,11,58,.85)) drop-shadow(0 -${w}px 0 rgba(42,11,58,.85))`;
+      o.drawImage(PX.cv, 0, 0); o.filter = 'none'; c.clearRect(0, 0, N, N); c.drawImage(PX.oc, 0, 0);
+    }
     PX.tex.needsUpdate = true;
 
-    PX.mesh.position.copy(st.pos); if (st.mode === 'perch') PX.mesh.position.addScaledVector(camera.position.clone().sub(st.pos).normalize(), 12 * s);   // perched: sits just in front of your shoulder
-    PX.mesh.quaternion.copy(camera.quaternion); PX.mesh.scale.setScalar(N * texelCm);
+    placeMesh();
+    if (vis && PX.tipsLocal) {                                   // sprite → scene coordinates for the flame emitters
+      const L = PX.tipsLocal, cs = Math.cos(L.pitch), sn = Math.sin(L.pitch), ctr = PX.mesh.position;
+      const toW = q => { if (!q) return null; const x = q.x * cs - q.y * sn, y = q.x * sn + q.y * cs, X = ccx + x * L.sx * L.pop, Y = ccy + y * L.pop;
+        return ctr.clone().addScaledVector(camR, (X - N / 2) * texelCm).addScaledVector(camU, -(Y - N / 2) * texelCm); };
+      PX.emit = { tail: toW(L.tips.tailTip), tailMid: toW({ x: -L.B * .9, y: L.B * .1 }), near: L.folded ? null : toW(L.tips.nearTip), far: L.folded ? null : toW(L.tips.farTip) };
+    }
   }
 
   /* =========================== SYNC =========================== */
-  const KEYS = ['visible', 'appear', 'mode', 'depth', 'pitch', 'roll', 'open', 'phase', 'flapAmp', 'crouch', 'preen', 'blink', 'dip', 'spot', 'flare', 'fan', 'glide', 'hy', 'hp', 'hr', 'breath', 'shuffle', 'ruffle'];
+  const KEYS = ['visible', 'appear', 'mode', 'depth', 'pitch', 'roll', 'open', 'phase', 'flapAmp', 'crouch', 'preen', 'blink', 'dip', 'spot', 'flare', 'fan', 'glide', 'hy', 'hp', 'hr', 'breath', 'shuffle', 'ruffle', 'crest', 'lid', 'happyE', 'alertE', 'beak', 'stretchKind', 'stretchK'];
   function exportState() {
     const o = {}; KEYS.forEach(k => o[k] = st[k]);
     o.pos = st.pos.toArray(); o.fwd = st.fwd.toArray(); o.headW = st.headW ? st.headW.toArray() : null;
-    if (PIXEL) o.fx = PFX.exportBack(sc());
+    if (PIXEL && !HI) o.fx = PFX.exportBack(sc());
+    if (HI) o.flow = FLOW.exportAll();
     o.plumes = plumes.map(p => p.p.map(v => [v.x, v.y, v.z])); o.shL = shoulderL && shoulderL.toArray(); o.shR = shoulderR && shoulderR.toArray(); return o;
   }
   function importState(o, t) {
     if (!o) return; KEYS.forEach(k => { if (k in o) st[k] = o[k]; });
     st.pos.fromArray(o.pos); st.fwd.fromArray(o.fwd); st.headW = o.headW ? v3().fromArray(o.headW) : null;
     plumes.forEach((p, i) => { p.p = (o.plumes[i] || []).map(a => v3(a[0], a[1], a[2])); p.q = p.p.map(v => v.clone()); });
-    if (PIXEL) { PFX.importBack(o.fx); PFX.render(t, sc(), true); }
+    if (PIXEL && !HI) { PFX.importBack(o.fx); PFX.render(t, sc(), true); }
+    if (HI) { FLOW.importAll(o.flow); FLOW.render(t, sc(), false); }
     shoulderL = o.shL ? v3().fromArray(o.shL) : null; shoulderR = o.shR ? v3().fromArray(o.shR) : null;
     const b = brimPerch().local.clone().setY(0).normalize(), ax = v3().crossVectors(UP, b).normalize(); brimQ.setFromAxisAngle(ax.lengthSq() ? ax : X1, st.dip * (st.visible ? st.appear : 0));
     pose(t, 0);
